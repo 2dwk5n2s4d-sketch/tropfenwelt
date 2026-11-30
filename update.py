@@ -6,7 +6,7 @@ import hashlib, os, sys, urllib.request
 
 RAW = "https://raw.githubusercontent.com/2dwk5n2s4d-sketch/tropfenwelt/main/"
 ZIEL = "/config/www/tropfenwelt/"
-DATEIEN = ["fischgaertnerei-tropfenwelt.html", "update.py"]
+DATEIEN = ["fischgaertnerei-tropfenwelt.html", "update.py", "setup.py"]
 MIN = {"fischgaertnerei-tropfenwelt.html": 1_000_000, "update.py": 500}
 
 def hole(name):
