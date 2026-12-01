@@ -88,21 +88,48 @@ body{background:var(--deep);color:var(--foam);font-family:var(--text);overflow:h
 #stage{position:fixed;inset:0;display:flex;justify-content:center;gap:3px;
   background:radial-gradient(120% 90% at 50% 0%,#1f7fb3 0%,var(--water) 38%,var(--deep) 100%)}
 .pane{position:relative;flex:1 1 0;min-width:0;height:100%}
-#stage.multi .pane{max-width:50%}                                        /* allein: ganzer Schirm, zu mehreren: hoechstens die Haelfte */
+#stage.multi .pane{max-width:none}                                        /* allein: ganzer Schirm, zu mehreren: hoechstens die Haelfte */
 .pane iframe{width:100%;height:100%;border:0;display:block;background:var(--water)}
 .pane{container-type:inline-size}
 /* Mitspielen: schmaler Streifen rechts, solange ein Platz frei ist */
 #stage{--jw:clamp(84px,11vw,300px)}
 #stage.join{padding-right:var(--jw)}
-#join{position:absolute;z-index:2;top:0;right:0;bottom:0;width:var(--jw);border:0;border-left:3px solid rgba(255,255,255,.14);cursor:pointer;color:var(--foam);
-  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:clamp(10px,2.2vh,36px);padding:8px;
-  background:linear-gradient(180deg,#1f7fb3 0%,var(--water) 45%,var(--deep) 100%);font:700 clamp(15px,1.9vw,48px)/1.1 var(--text);text-align:center}
-#join svg{width:52%;height:auto;animation:jbob 3.2s ease-in-out infinite}
-#join small{font:600 clamp(11px,1.05vw,26px)/1.25 var(--text);color:#d6edf7;text-wrap:balance}
-#join .plus{display:grid;place-items:center;width:46%;aspect-ratio:1;border-radius:50%;background:var(--drop);color:var(--ink);font:800 clamp(22px,3vw,80px)/1 var(--text)}
-#join:active .plus{transform:scale(.92)}
+#join{position:absolute;z-index:2;top:0;right:0;bottom:0;width:var(--jw);border-left:3px solid rgba(255,255,255,.14);color:var(--foam);
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:clamp(8px,1.6vh,26px);padding:8px;overflow:hidden;
+  background:linear-gradient(180deg,#1f7fb3 0%,var(--water) 45%,var(--deep) 100%);text-align:center}
+#jplay{border:0;background:none;color:inherit;cursor:pointer;display:flex;flex-direction:column;align-items:center;gap:clamp(8px,1.8vh,30px);width:100%;padding:0 0 clamp(8px,2vh,30px);font:700 clamp(15px,1.9vw,48px)/1.1 var(--text)}
+#jplay svg{width:52%;height:auto;animation:jbob 3.2s ease-in-out infinite}
+#jplay .plus{display:grid;place-items:center;width:46%;aspect-ratio:1;border-radius:50%;background:var(--drop);color:var(--ink);font:800 clamp(22px,3vw,80px)/1 var(--text)}
+#jplay:active .plus{transform:scale(.92)}
+#join .jb{border:0;cursor:pointer;width:88%;display:flex;flex-direction:column;align-items:center;gap:.3em;padding:.6em .3em;border-radius:clamp(8px,1vw,20px);background:rgba(255,255,255,.16);color:var(--foam);font:600 clamp(11px,1.05vw,26px)/1.15 var(--text)}
+#join .jb svg{width:1.7em;height:1.7em;fill:currentColor}
+#join .jb:active{background:var(--drop);color:var(--ink)}
+/* Abfrage im eigenen Feld */
+.pconf{position:absolute;inset:0;z-index:6;display:grid;place-items:center;background:rgba(6,32,47,.72);padding:4cqw}
+.pconf .box{background:var(--foam);color:var(--ink);border-radius:clamp(12px,3cqw,30px);padding:clamp(14px,5cqw,54px);text-align:center;max-width:100%}
+.pconf h3{font:700 clamp(18px,6.4cqw,64px)/1.15 var(--text);margin:0 0 .7em}
+.pconf .row{display:flex;flex-wrap:wrap;gap:clamp(8px,2.4cqw,28px);justify-content:center}
+.pconf button{border:0;border-radius:999px;padding:.6em 1.2em;font:700 clamp(15px,4.6cqw,48px) var(--text);cursor:pointer;background:var(--ink);color:#fff}
+.pconf button.go{background:var(--drop);color:var(--ink)}
+/* Erklärung im eigenen Feld (beim Dazukommen) */
+.pname .steps{display:flex;flex-direction:column;gap:clamp(6px,2cqw,22px);width:100%;max-width:60em}
+.pname .step{flex-direction:row;align-items:center;text-align:left;gap:3cqw;padding:clamp(8px,2.6cqw,28px)}
+.pname .step svg{height:clamp(40px,15cqw,150px);flex:none}
+.pname .step div{display:flex;flex-direction:column;gap:.25em;min-width:0}
+.pname .step strong{font-size:clamp(15px,4.8cqw,46px)}
+.pname .step span{font-size:clamp(12px,3.5cqw,32px)}
+/* Spielauswahl im eigenen Feld */
+.pmenu{position:absolute;inset:0;z-index:5;overflow:auto;display:flex;flex-direction:column;align-items:center;gap:clamp(8px,2.4cqw,26px);padding:3cqw;text-align:center;
+  background:radial-gradient(120% 90% at 50% 0%,#1f7fb3 0%,var(--water) 38%,var(--deep) 100%)}
+.pmenu h2{margin:0;font:500 clamp(20px,7cqw,80px) var(--display)}
+.pmenu .gl{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:clamp(8px,2cqw,24px);width:100%}
+.pmenu .g{display:flex;flex-direction:column;gap:.4em;padding:clamp(10px,2.6cqw,30px);border-radius:clamp(10px,2cqw,24px);background:rgba(255,255,255,.1);min-width:0}
+.pmenu .g strong{font-size:clamp(16px,min(5.4cqw,2.6vmin),48px);line-height:1.15}
+.pmenu .g span{font:700 clamp(11px,min(3cqw,1.5vmin),26px)/1.2 var(--text);letter-spacing:.06em;text-transform:uppercase;color:#bfe3f5;margin-top:.5em}
+.pmenu .g button{border:0;border-radius:.6em;padding:.5em .8em;text-align:left;background:var(--drop);color:var(--ink);font:700 clamp(13px,min(4cqw,1.8vmin),32px) var(--text);cursor:pointer}
+.pmenu .g button:active{transform:translateY(.3vmin)}
 @keyframes jbob{50%{transform:translateY(-9%)}}
-@media (prefers-reduced-motion:reduce){#join svg{animation:none}}
+@media (prefers-reduced-motion:reduce){#jplay svg{animation:none}}
 .pname{position:absolute;inset:0;z-index:5;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:clamp(8px,3.2cqw,34px);padding:3cqw;text-align:center;
   background:radial-gradient(120% 90% at 50% 0%,#1f7fb3 0%,var(--water) 38%,var(--deep) 100%)}
 .pname h2{margin:0;font:500 clamp(20px,8cqw,80px) var(--display)}
@@ -218,7 +245,7 @@ body{background:var(--deep);color:var(--foam);font-family:var(--text);overflow:h
     <button class="back" id="back">Zurück</button>
   </div>
 </div>
-<div id="ver" aria-hidden="true">Stand 30.11. 23:32</div>
+<div id="ver" aria-hidden="true">Stand 01.12. 00:06</div>
 <div id="extras" hidden>
   <button id="btour" class="hot" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm-2 5.5 7 4.5-7 4.5v-9Z"/></svg>Rundfahrt ansehen</button>
   <button id="bshop" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4h-2l-1 2H2v2h2l3 8h10l3-8h2V6h-2l-1-2h-2l-1 2H8L7 4Zm0 16a2 2 0 1 0 0 4 2 2 0 0 0 0-4Zm10 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4Z"/></svg>Hofladen &amp; Bestellen</button>
@@ -250,9 +277,14 @@ body{background:var(--deep);color:var(--foam);font-family:var(--text);overflow:h
     <div class="row"><button class="go" id="nstart" type="button">Los geht's</button><button class="back" id="nback" type="button">Zurück</button></div>
   </div>
 </div>
-<div id="stage" hidden><button id="join" type="button" hidden aria-label="Mitspielen: neuen Spieler hinzufügen">
-  <svg viewBox="0 0 100 120" aria-hidden="true"><path d="M50 6C50 6 14 52 14 78a36 36 0 0 0 72 0C86 52 50 6 50 6Z" fill="#4fa8ee" stroke="#eaf6ff" stroke-width="5"/><path d="M34 70c-3 10 0 20 8 26" fill="none" stroke="#eaf6ff" stroke-width="7" stroke-linecap="round"/></svg>
-  <span class="plus">+</span><span>Mit&shy;spielen</span><small>Hier tippen und dazukommen</small></button></div>
+<div id="stage" hidden><div id="join" hidden>
+  <button id="jplay" type="button" aria-label="Mitspielen: neuen Spieler hinzufügen"><svg viewBox="0 0 100 120" aria-hidden="true"><path d="M50 6C50 6 14 52 14 78a36 36 0 0 0 72 0C86 52 50 6 50 6Z" fill="#4fa8ee" stroke="#eaf6ff" stroke-width="5"/><path d="M34 70c-3 10 0 20 8 26" fill="none" stroke="#eaf6ff" stroke-width="7" stroke-linecap="round"/></svg>
+    <span class="plus">+</span><span>Mit&shy;spielen</span></button>
+  <button class="jb" id="jtour" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm-2 5.5 7 4.5-7 4.5v-9Z"/></svg>Rundfahrt starten</button>
+  <button class="jb" id="jgames" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7h10a5 5 0 0 1 4.9 4l1 5a3 3 0 0 1-5.3 2.4L15.8 16H8.2l-1.8 2.4A3 3 0 0 1 1.100 16l1-5A5 5 0 0 1 7 7Zm0 3v1.500H5.500v1.500H7V14.500h1.500V13H10v-1.500H8.500V10H7Zm8.500.500a1.200 1.200 0 1 0 0 2.400 1.200 1.200 0 0 0 0-2.400Zm2.500 2a1.200 1.200 0 1 0 0 2.400 1.200 1.200 0 0 0 0-2.400Z"/></svg>Spiele</button>
+  <button class="jb" id="jshop" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4h-2l-1 2H2v2h2l3 8h10l3-8h2V6h-2l-1-2h-2l-1 2H8L7 4Zm0 16a2 2 0 1 0 0 4 2 2 0 0 0 0-4Zm10 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4Z"/></svg>Hofladen</button>
+  <button class="jb" id="jcam" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h3l2-2h6l2 2h3a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2Zm8 3a5 5 0 1 0 0 10 5 5 0 0 0 0-10Zm0 2.200a2.800 2.800 0 1 1 0 5.600 2.800 2.800 0 0 1 0-5.600Z"/></svg>Kamera Aquakultur</button>
+</div></div>
 <div id="load" hidden><div><i></i>Das Becken wird gefüllt …</div></div>
 <button id="end" hidden>Ende</button>
 <div id="confirm" hidden><div class="box"><h2>Spiel beenden?</h2><div class="row"><button class="go" id="stay">Weiterspielen</button><button id="quit">Beenden</button></div></div></div>
@@ -270,9 +302,10 @@ function arm(){clearTimeout(timer);if(state==='intro'||state==='games')timer=set
 function toIdle(){clearTimeout(loadT);solo=null;if($('panel')&&!$('panel').hidden)closePanel();const st=$('stage');
   [...st.querySelectorAll('.pane')].forEach(d=>{const f=d.querySelector('iframe');if(f){try{f.srcdoc='';}catch(e){}}d.remove();});endePane=null;joinUpd();show('idle');}
 function paneWeg(d){const f=d.querySelector('iframe');if(f){try{f.srcdoc='';}catch(e){}}d.remove();   // ein Spieler hoert auf, die anderen spielen weiter
-  want=$('stage').querySelectorAll('iframe').length;if(!$('stage').querySelector('.pane'))toIdle();else joinUpd();}
+  want=$('stage').querySelectorAll('iframe').length;
+  if($('stage').querySelector('.pane'))joinUpd();else if(!$('panel').hidden){solo=null;endePane=null;joinUpd();show('idle');}else toIdle();}   // der Letzte hoert auf: zurueck zum Startbild, ein offenes Fenster (Hofladen, Kamera) bleibt
 // ---- Mitspielen: waehrend andere spielen kommt jemand dazu, ohne dass deren Spiel unterbrochen wird
-function joinUpd(){const st=$('stage'),n=st.querySelectorAll('.pane').length,frei=state==='play'&&!solo&&n>0&&n<(geteilt()?2:4);$('join').hidden=!frei;st.classList.toggle('join',frei);}
+function joinUpd(){const st=$('stage'),n=st.querySelectorAll('.pane').length,frei=state==='play'&&!solo&&n>0&&n<(geteilt()?2:4);$('join').hidden=!frei;st.classList.toggle('join',frei);$('jshop').hidden=$('jcam').hidden=geteilt()||n>2;}
 function freierPlatz(){const used=[...$('stage').querySelectorAll('.pane')].map(d=>+d.dataset.idx);for(let i=0;i<4;i++)if(!used.includes(i))return i;return -1;}
 function tasten(k,fn){['QWERTZUIOPÜ','ASDFGHJKLÖÄ','YXCVBNM'].forEach((reihe,ri)=>{const r=document.createElement('div');r.className='r';
     reihe.split('').forEach(z=>{const b=document.createElement('button');b.type='button';b.textContent=z;b.onclick=()=>fn(z);r.appendChild(b);});
@@ -280,23 +313,41 @@ function tasten(k,fn){['QWERTZUIOPÜ','ASDFGHJKLÖÄ','YXCVBNM'].forEach((reihe,
       const bs=document.createElement('button');bs.type='button';bs.textContent='←';bs.setAttribute('aria-label','Letztes Zeichen löschen');bs.onclick=()=>fn('<');r.appendChild(bs);}
     k.appendChild(r);});}
 function fuellePane(d,i,n,nm,extra){const f=document.createElement('iframe');f.title='Spieler '+(i+1);f.setAttribute('allow','autoplay');f.dataset.idx=i;f.srcdoc=gameDoc(n,i,nm,extra);
-  const b=document.createElement('button');b.className='pend';b.type='button';b.textContent=(nm?nm+': ':'')+'Ende';b.onclick=()=>{endePane=d;$('confirm').hidden=false;arm();};
+  const b=document.createElement('button');b.className='pend';b.type='button';b.textContent=(nm?nm+': ':'')+'Ende';b.onclick=()=>frage(d);
   d.insertBefore(b,d.firstChild);d.insertBefore(f,d.firstChild);}
-function mitspielen(){const i=freierPlatz(),st=$('stage');if(i<0||state!=='play')return;
-  const d=document.createElement('div');d.className='pane';d.dataset.idx=i;let nm='';
-  const o=document.createElement('div');o.className='pname';
-  const h=document.createElement('h2');h.textContent='Wie heißt du?';
-  const feld=document.createElement('div');feld.className='feld';const pk=document.createElement('b');pk.style.background=FARBEN[i].c;const sp=document.createElement('span');feld.appendChild(pk);feld.appendChild(sp);
-  const zeig=()=>{sp.textContent=nm||FARBEN[i].n;sp.className=nm?'':'leer';};zeig();
-  const k=document.createElement('div');k.className='keys';tasten(k,z=>{if(z==='<')nm=nm.slice(0,-1);else if(nm.length<12)nm+=z;zeig();arm();});
-  const row=document.createElement('div');row.className='row';
-  const los=document.createElement('button');los.type='button';los.className='los';los.textContent="Los geht's";
-  const zur=document.createElement('button');zur.type='button';zur.className='back';zur.textContent='Zurück';
-  los.onclick=()=>{o.textContent='';const w=document.createElement('div');w.className='warte';w.textContent='Das Becken wird gefüllt …';o.appendChild(w);
-    fuellePane(d,i,st.querySelectorAll('.pane').length,nm.trim());setTimeout(()=>o.remove(),25000);arm();};
-  zur.onclick=()=>{paneWeg(d);arm();};
-  row.appendChild(los);row.appendChild(zur);o.appendChild(h);o.appendChild(feld);o.appendChild(k);o.appendChild(row);d.appendChild(o);
-  st.insertBefore(d,$('join'));st.classList.add('multi');joinUpd();arm();}
+// Abfrage erscheint im Feld dessen, der aufhoeren will
+function frage(d,text){const alt=d.querySelector('.pconf');if(alt){alt.remove();return;}
+  const o=document.createElement('div');o.className='pconf';const bx=document.createElement('div');bx.className='box';const h=document.createElement('h3');h.textContent=text||'Spiel beenden?';
+  const r=document.createElement('div');r.className='row';const a=document.createElement('button');a.type='button';a.className='go';a.textContent='Weiterspielen';const b=document.createElement('button');b.type='button';b.textContent='Beenden';
+  const t=setTimeout(()=>o.remove(),12000);a.onclick=()=>{clearTimeout(t);o.remove();arm();};b.onclick=()=>{clearTimeout(t);paneWeg(d);arm();};
+  r.appendChild(a);r.appendChild(b);bx.appendChild(h);bx.appendChild(r);o.appendChild(bx);d.appendChild(o);arm();}
+function neuesFeld(kind){const i=freierPlatz(),st=$('stage');if(i<0||state!=='play')return null;const d=document.createElement('div');d.className='pane';d.dataset.idx=i;if(kind)d.dataset.kind=kind;
+  st.insertBefore(d,$('join'));joinUpd();arm();return d;}
+function warte(d,text){const o=document.createElement('div');o.className='pname';const w=document.createElement('div');w.className='warte';w.textContent=text;o.appendChild(w);d.appendChild(o);setTimeout(()=>o.remove(),25000);return o;}
+// Rundfahrt in einem eigenen Feld neben den Spielern
+function feldTour(){const d=neuesFeld('tour');if(!d)return;warte(d,'Die Rundfahrt beginnt …');fuellePane(d,+d.dataset.idx,$('stage').querySelectorAll('.pane').length,'',{tour:true});
+  const b=d.querySelector('.pend');b.textContent='Rundfahrt beenden';b.onclick=()=>paneWeg(d);}
+// Spielauswahl in einem eigenen Feld
+function feldMenu(){const d=neuesFeld('menu');if(!d)return;const m=document.createElement('div');m.className='pmenu';const h=document.createElement('h2');h.textContent='Spiele';const gl=document.createElement('div');gl.className='gl';
+  baueSpiele(gl,ex=>{m.hidden=true;warte(d,'Das Spiel wird geladen …');fuellePane(d,+d.dataset.idx,1,'',ex);d.querySelector('.pend').textContent='Zurück zur Spielauswahl';d.querySelector('.pend').onclick=()=>zumMenu(d);});
+  const z=document.createElement('button');z.type='button';z.className='back';z.textContent='Schließen';z.onclick=()=>paneWeg(d);m.appendChild(h);m.appendChild(gl);m.appendChild(z);d.appendChild(m);}
+function zumMenu(d){const f=d.querySelector('iframe');if(f){try{f.srcdoc='';}catch(e){}f.remove();}d.querySelectorAll('.pend,.pname,.pconf').forEach(x=>x.remove());const m=d.querySelector('.pmenu');if(m)m.hidden=false;arm();}
+function mitspielen(){const d=neuesFeld(),st=$('stage');if(!d)return;const i=+d.dataset.idx;let nm='';
+  const o=document.createElement('div');o.className='pname';d.appendChild(o);
+  const knopf=(cls,t,fn)=>{const b=document.createElement('button');b.type='button';b.className=cls;b.textContent=t;b.onclick=fn;return b;};
+  const namen=()=>{o.textContent='';const h=document.createElement('h2');h.textContent='Wie heißt du?';
+    const feld=document.createElement('div');feld.className='feld';const pk=document.createElement('b');pk.style.background=FARBEN[i].c;const sp=document.createElement('span');feld.appendChild(pk);feld.appendChild(sp);
+    const zeig=()=>{sp.textContent=nm||FARBEN[i].n;sp.className=nm?'':'leer';};zeig();
+    const k=document.createElement('div');k.className='keys';tasten(k,z=>{if(z==='<')nm=nm.slice(0,-1);else if(nm.length<12)nm+=z;zeig();arm();});
+    const row=document.createElement('div');row.className='row';
+    row.appendChild(knopf('los',"Los geht's",()=>{o.textContent='';const w=document.createElement('div');w.className='warte';w.textContent='Das Becken wird gefüllt …';o.appendChild(w);
+      fuellePane(d,i,st.querySelectorAll('.pane').length,nm.trim());setTimeout(()=>o.remove(),25000);arm();}));
+    row.appendChild(knopf('back','Zurück',()=>{erkl();arm();}));o.appendChild(h);o.appendChild(feld);o.appendChild(k);o.appendChild(row);};
+  const erkl=()=>{o.textContent='';const h=document.createElement('h2');h.textContent="So geht's";const stp=$('intro').querySelector('.steps').cloneNode(true);   // dieselbe Erklaerung wie am Anfang, im eigenen Feld
+    stp.querySelectorAll('.step').forEach(e=>{const w=document.createElement('div');[...e.querySelectorAll('strong,span')].forEach(x=>w.appendChild(x));e.appendChild(w);});
+    const row=document.createElement('div');row.className='row';row.appendChild(knopf('los','Weiter',()=>{namen();arm();}));row.appendChild(knopf('back','Zurück',()=>{paneWeg(d);arm();}));
+    o.appendChild(h);o.appendChild(stp);o.appendChild(row);};
+  erkl();}
 function geteilt(){return document.documentElement.classList.contains('split');}
 function maxPlayers(){const halb=geteilt(),breite=halb?innerWidth/2:innerWidth;
   return Math.max(1,Math.min(halb?2:4,Math.floor(breite/300)));}
@@ -336,17 +387,18 @@ const SPIELE=[
    [B,[['1 · Algenfilm','scrub',0,0],['2 · Drei Werkzeuge','scrub',0,1],['3 · Schlamm zum Ablauf','scrub',0,2],['4 · Dick verkrustet','scrub',0,3],['5 · Großputz','scrub',0,4]]]]],
  ['Abtauchen',[[A,[['Größter Wels · Level 1','dive',1,0],['Größter Wels · Level 2','dive',1,1],['Größter Wels · Level 3','dive',1,2],['Kescher · Level 1','net',1,0],['Kescher · Level 2','net',1,1],['Kescher · Level 3','net',1,2]]],
    [B,[['Kleine Welse · Runde 1','dive',0,0],['Kleine Welse · Runde 2','dive',0,1],['Kleine Welse · Runde 3','dive',0,2],['Abtauchen in 3D','dive3',0,8],['Futterjagd in 3D','dive3',0,9]]]]]];
-(()=>{const l=$('glist');SPIELE.forEach(([t,gruppen])=>{const g=document.createElement('div');g.className='g';const a=document.createElement('strong');a.textContent=t;g.appendChild(a);
+function baueSpiele(l,pick){SPIELE.forEach(([t,gruppen])=>{const g=document.createElement('div');g.className='g';const a=document.createElement('strong');a.textContent=t;g.appendChild(a);
   gruppen.forEach(([alter,lev])=>{const h=document.createElement('span');h.textContent=alter;g.appendChild(h);
     lev.forEach(([lab,k,young,lv])=>{const bt=document.createElement('button');bt.type='button';bt.textContent=lab;const ex={game:k,young:!!young};if(lv!=null)ex.level=lv;
-      bt.onclick=()=>startSolo('game',ex,'Zurück zur Spielauswahl');g.appendChild(bt);});});l.appendChild(g);});})();
+      bt.onclick=()=>pick(ex);g.appendChild(bt);});});l.appendChild(g);});}
+baueSpiele($('glist'),ex=>startSolo('game',ex,'Zurück zur Spielauswahl'));
 const rahmen=()=>[...$('stage').querySelectorAll('iframe')];
 addEventListener('message',e=>{const d=e.data;if(!d||state!=='play')return;if(!rahmen().some(f=>f.contentWindow===e.source))return;
   if(d.uboot==='pos'){const fs=rahmen(),k=fs.findIndex(f=>f.contentWindow===e.source),m={uboot:'pos',i:+fs[k].dataset.idx,on:!!d.on,p:d.p,r:d.r,s:d.s};   // Standort an die Mitspieler weiterreichen
     fs.forEach((f,j)=>{if(j!==k)try{f.contentWindow.postMessage(m,'*');}catch(_){}});return;}
   if(d.uboot==='ready'){const pn=rahmen().find(f=>f.contentWindow===e.source).parentNode.querySelector('.pname');if(pn)setTimeout(()=>pn.remove(),400);
     if(++ready>=want){clearTimeout(loadT);setTimeout(()=>{$('load').hidden=true;},400);}}
-  if(solo&&(d.uboot==='tourEnd'||d.uboot==='gameEnd')){soloEnde();return;}
+  if(d.uboot==='tourEnd'||d.uboot==='gameEnd'){if(solo){soloEnde();return;}const pd=rahmen().find(f=>f.contentWindow===e.source).parentNode;if(pd.dataset.kind==='tour'){paneWeg(pd);return;}if(pd.dataset.kind==='menu'){zumMenu(pd);return;}}
   if(d.uboot==='act'||d.uboot==='ready')arm();});
 ['pointerdown','keydown'].forEach(ev=>addEventListener(ev,arm,true));
 $('idle').onclick=()=>{voll();
@@ -358,7 +410,7 @@ function fitTitle(){const c=$('idle'),h=c.querySelector('h1');if(c.hidden||!c.cl
   h.style.fontSize='100px';const w=h.getBoundingClientRect().width||1;h.style.fontSize=Math.max(22,Math.min(100*cw*0.93/w,ch*(schmal?0.1:0.17))).toFixed(1)+'px';}
 try{new ResizeObserver(fitTitle).observe($('idle'));}catch(e){addEventListener('resize',fitTitle);}
 if(document.fonts&&document.fonts.ready)document.fonts.ready.then(fitTitle);if(document.fonts&&document.fonts.addEventListener)document.fonts.addEventListener('loadingdone',fitTitle);
-$('join').onclick=mitspielen;
+$('jplay').onclick=mitspielen;$('jtour').onclick=feldTour;$('jgames').onclick=feldMenu;$('jshop').onclick=()=>openPanel('shop');$('jcam').onclick=()=>openPanel('cam');
 $('end').onclick=()=>{$('confirm').hidden=false;};
 $('stay').onclick=()=>{$('confirm').hidden=true;endePane=null;arm();};
 $('quit').onclick=()=>{$('confirm').hidden=true;const d=endePane;endePane=null;if(d)paneWeg(d);else toIdle();arm();};
@@ -459,8 +511,8 @@ function openPanel(kind){panelKind=kind;codeOk=false;
   $('ptitle').textContent=kind==='shop'?'Fischgärtnerei – Hofladen':'Kamera Aquakultur';
   if(kind==='shop')$('pbody').innerHTML='<div id="web"><iframe id="shopfr" title="Fischgärtnerei" src="https://www.fischgaertnerei.at/uber-uns"></iframe></div>';
   else camStart();
-  arm();}
-function closePanel(){clearInterval(camTimer);try{camHls&&camHls.destroy();}catch(_){}camHls=null;document.documentElement.classList.remove('split');if($('count'))buildCount();$('panel').hidden=true;$('pbody').textContent='';panelKind=null;$('code').hidden=true;arm();}
+  joinUpd();arm();}
+function closePanel(){clearInterval(camTimer);try{camHls&&camHls.destroy();}catch(_){}camHls=null;document.documentElement.classList.remove('split');if($('count'))buildCount();$('panel').hidden=true;$('pbody').textContent='';panelKind=null;$('code').hidden=true;joinUpd();arm();}
 function askCode(dann){codeThen=dann;codeBuf='';$('cdots').textContent='';$('code').hidden=false;}
 function codeKey(z){if(z==='x'){$('code').hidden=true;return;}
   codeBuf=(codeBuf+z).slice(-8);$('cdots').textContent='•'.repeat(codeBuf.length);
@@ -470,7 +522,7 @@ function codeKey(z){if(z==='x'){$('code').hidden=true;return;}
   const b=document.createElement('button');b.type='button';b.textContent=z;b.onclick=()=>codeKey(z);pad.appendChild(b);});
   const ab=document.createElement('button');ab.type='button';ab.className='wide';ab.textContent='Abbrechen';ab.onclick=()=>codeKey('x');pad.appendChild(ab);})();
 $('btour').onclick=()=>startSolo('tour',{tour:true},'Rundfahrt beenden');
-$('bgames').onclick=()=>askCode(()=>{voll();show('games');});
+$('bgames').onclick=()=>{voll();show('games');};   // vorerst ohne Code
 $('gback').onclick=()=>show('idle');
 $('bshop').onclick=()=>openPanel('shop');
 $('bcam').onclick=()=>openPanel('cam');
