@@ -1,0 +1,55 @@
+name: Lieferroute
+version: "2.6.0"
+slug: lieferroute
+description: Tourenplanung der Fischgärtnerei – Kundendatenbank, Routenoptimierung mit TomTom, Fahrt-Tracking
+url: https://www.fischgaertnerei.at
+arch:
+  - aarch64
+  - amd64
+  - armv7
+init: false
+ingress: true
+ingress_port: 8099
+panel_icon: mdi:truck-delivery
+panel_title: Lieferroute
+ports:
+  8100/tcp: null
+ports_description:
+  8100/tcp: Web-App mit eigenem Login (nur im Heimnetz nötig; von außen über Cloudflare-Tunnel)
+options:
+  tomtom_key: ""
+  benutzer: []
+  odoo_url: ""
+  odoo_db: ""
+  odoo_login: ""
+  odoo_api_key: ""
+  odoo_journal_bar: "Bargeld"
+  odoo_journal_karte: "SumUp"
+  odoo_buero_benutzer: ""
+  sumup_affiliate_key: ""
+  sumup_app_id: ""
+  oeffentliche_adresse: ""
+  kuehlbox_max_grad: 4
+  govee_api_key: ""
+  kuehlboxen: []
+schema:
+  tomtom_key: password?
+  odoo_url: str?
+  odoo_db: str?
+  odoo_login: str?
+  odoo_api_key: password?
+  odoo_journal_bar: str?
+  odoo_journal_karte: str?
+  odoo_buero_benutzer: str?
+  kuehlbox_max_grad: "float(-20,20)?"
+  govee_api_key: password?
+  kuehlboxen:
+    - fahrzeug: str
+      govee_geraet: str
+      govee_modell: str?
+  sumup_affiliate_key: password?
+  sumup_app_id: str?
+  oeffentliche_adresse: str?
+  benutzer:
+    - name: str
+      passwort: password

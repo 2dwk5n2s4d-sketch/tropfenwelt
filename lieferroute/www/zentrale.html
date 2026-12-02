@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Lieferroute – Zentrale</title>
+<link rel="icon" href="icon-192.png">
+<style>
+:root{--bg:#E9F0EC;--surface:#fff;--ink:#16302A;--muted:#55706A;--line:#C9D8D1;--pond:#1F4A40;--accent:#C98E0E;--warn:#A6461F;--ok:#2F7D5B;--done:#9AAEA8}
+@media (prefers-color-scheme:dark){:root{--bg:#0F1D1A;--surface:#172925;--ink:#E4EFEA;--muted:#93AEA6;--line:#2A433D;--pond:#5FB39E;--accent:#E8B44A;--warn:#F08A5D;--ok:#6FCF97;--done:#5E756F}}
+*{box-sizing:border-box}
+body{margin:0;font:15px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;background:var(--bg);color:var(--ink);height:100vh;display:grid;grid-template-columns:380px 1fr;grid-template-rows:auto 1fr}
+header{grid-column:1/3;display:flex;align-items:center;gap:14px;padding:10px 16px;background:var(--pond);color:#fff}
+header h1{font-size:1.15rem;margin:0}
+header .sp{flex:1}
+header small{opacity:.85}
+header a{color:#fff}
+aside{overflow:auto;padding:12px;border-right:1px solid var(--line)}
+.car{background:var(--surface);border:2px solid transparent;border-radius:14px;padding:12px 14px;margin-bottom:12px;cursor:pointer}
+.car.sel{border-color:var(--c)}
+.car h2{margin:0;font-size:1.05rem;display:flex;align-items:center;gap:8px}
+.dot{width:12px;height:12px;border-radius:50%;background:var(--c);flex:none}
+.st{margin:4px 0 6px;font-weight:600}
+.meta{color:var(--muted);font-size:.86rem}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin:6px 0}
+.chip{border-radius:999px;padding:2px 10px;font-size:.84rem;background:var(--bg);font-variant-numeric:tabular-nums}
+.chip.warn{background:var(--warn);color:#fff}
+.chip.ok{background:var(--ok);color:#fff}
+.chip.old{background:var(--accent);color:#000}
+ol{margin:6px 0 0;padding-left:22px;font-size:.88rem}
+ol li{margin:2px 0}
+ol li.done{color:var(--done);text-decoration:line-through}
+ol li.now{font-weight:700}
+ol li span{float:right;font-variant-numeric:tabular-nums;color:var(--muted)}
+.empty{color:var(--muted);text-align:center;padding:40px 10px}
+#map{position:relative;overflow:hidden;background:#dfe7e3;cursor:grab;touch-action:none}
+#map.drag{cursor:grabbing}
+#tiles,#ov{position:absolute;inset:0}
+#tiles img{position:absolute;width:256px;height:256px;user-select:none;-webkit-user-drag:none}
+#ov svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.mk{position:absolute;transform:translate(-50%,-50%);pointer-events:auto}
+.mk.car{width:auto;padding:4px 9px;border-radius:999px;background:var(--c);color:#fff;font-weight:700;font-size:.8rem;white-space:nowrap;box-shadow:0 2px 6px #0005;border:2px solid #fff;margin:0;cursor:pointer}
+.mk.stop{width:22px;height:22px;border-radius:50%;background:#fff;border:3px solid var(--c);font-size:.72rem;font-weight:700;display:flex;align-items:center;justify-content:center;color:#16302A}
+.mk.stop.done{opacity:.45}
+.mk.home{font-size:22px}
+.ctl{position:absolute;right:12px;top:12px;display:grid;gap:6px;z-index:5}
+.ctl button{width:38px;height:38px;border-radius:10px;border:1px solid var(--line);background:var(--surface);color:var(--ink);font-size:1.2rem;cursor:pointer}
+.attr{position:absolute;right:6px;bottom:4px;font-size:.72rem;background:#fff9;padding:1px 6px;border-radius:4px;color:#333}
+.kurve{margin-top:10px}
+.kchart{width:100%;height:auto;background:var(--bg);border-radius:8px;margin-top:4px}
+.kline{fill:none;stroke:var(--c);stroke-width:2}
+.klim{stroke:var(--warn);stroke-dasharray:4 4;stroke-width:1}
+.khot{fill:var(--warn)}
+.kstop{font-size:9px;fill:var(--muted);text-anchor:middle}
+@media (max-width:800px){body{grid-template-columns:1fr;grid-template-rows:auto 45vh 1fr}aside{grid-row:3;border:0}#map{grid-row:2}}
+</style>
+</head>
+<body>
+<header><h1>Zentrale · Lieferroute</h1><span class="sp"></span><small id="upd">wird geladen …</small><a href="./">Zur App</a></header>
+<aside id="list"><div class="empty">Lade …</div></aside>
+<div id="map"><div id="tiles"></div><div id="ov"></div>
+  <div class="ctl"><button id="zin" title="Hineinzoomen">+</button><button id="zout" title="Herauszoomen">−</button><button id="fit" title="Alles zeigen">⤢</button></div>
+  <div class="attr">© TomTom</div></div>
+<script>
+const COLORS = ["#1F7A5C", "#C2410C", "#2563EB", "#9333EA", "#B45309", "#0E7490"];
+const $ = id => document.getElementById(id);
+let data = null, sel = null, view = { lat: 47.6, lon: 16.2, z: 9 }, autoFit = true;
+const fmt = m => { if(m == null || isNaN(m)) return "–"; m = Math.round(m) % 1440; return String(Math.floor(m / 60)).padStart(2, "0") + ":" + String(m % 60).padStart(2, "0"); };
+const ago = s => s < 60 ? "gerade eben" : s < 3600 ? "vor " + Math.round(s / 60) + " min" : "vor " + Math.round(s / 3600) + " h";
+const nowMin = () => { const d = new Date(); return d.getHours() * 60 + d.getMinutes() + d.getSeconds() / 60; };
+/* ---------- Karte (Web-Mercator) ---------- */
+const TS = 256;
+const px = (lat, lon, z) => { const n = TS * 2 ** z, s = Math.sin(lat * Math.PI / 180);
+  return { x: (lon + 180) / 360 * n, y: (0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * n }; };
+const ll = (x, y, z) => { const n = TS * 2 ** z, lon = x / n * 360 - 180, k = Math.PI - 2 * Math.PI * y / n;
+  return { lat: 180 / Math.PI * Math.atan(0.5 * (Math.exp(k) - Math.exp(-k))), lon }; };
+function screen(lat, lon){ const m = $("map"), c = px(view.lat, view.lon, view.z), p = px(lat, lon, view.z);
+  return { x: p.x - c.x + m.clientWidth / 2, y: p.y - c.y + m.clientHeight / 2 }; }
+function drawTiles(){
+  const m = $("map"), W = m.clientWidth, H = m.clientHeight, z = view.z, c = px(view.lat, view.lon, z);
+  const x0 = Math.floor((c.x - W / 2) / TS), x1 = Math.floor((c.x + W / 2) / TS), y0 = Math.floor((c.y - H / 2) / TS), y1 = Math.floor((c.y + H / 2) / TS);
+  const box = $("tiles"), want = new Set(), n = 2 ** z;
+  for(let x = x0; x <= x1; x++) for(let y = y0; y <= y1; y++){
+    if(y < 0 || y >= n) continue;
+    const xx = ((x % n) + n) % n, key = z + "/" + xx + "/" + y; want.add(key);
+    let img = box.querySelector('[data-k="' + key + '"]');
+    if(!img){ img = new Image(); img.dataset.k = key; img.alt = ""; img.src = "api/tile/" + key + ".png"; img.onerror = () => { img.style.visibility = "hidden"; }; box.appendChild(img); }
+    img.style.left = (x * TS - c.x + W / 2) + "px"; img.style.top = (y * TS - c.y + H / 2) + "px";
+  }
+  [...box.children].forEach(i => { if(!want.has(i.dataset.k)) i.remove(); });
+}
+function drawOverlay(){
+  const ov = $("ov"); ov.innerHTML = "";
+  if(!data) return;
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg"); ov.appendChild(svg);
+  const add = (cls, lat, lon, html, color, title, onclick) => {
+    const p = screen(lat, lon), d = document.createElement("div"); d.className = "mk " + cls; d.style.left = p.x + "px"; d.style.top = p.y + "px";
+    if(color) d.style.setProperty("--c", color); d.textContent = html; if(title) d.title = title; if(onclick) d.onclick = onclick; ov.appendChild(d); };
+  const dep = data.depot; add("home", dep.lat, dep.lon, "🏠", null, "Fischgärtnerei");
+  data.fahrzeuge.forEach((f, i) => {
+    const col = COLORS[i % COLORS.length];
+    if(sel && sel !== f.fahrzeug) return;
+    const open = (f.stops || []).filter(s => s.st !== "done" && s.st !== "skip" && s.lat != null);
+    const pts = [];
+    if(f.lat != null) pts.push(screen(f.lat, f.lon));
+    open.forEach(s => pts.push(screen(s.lat, s.lon)));
+    pts.push(screen(dep.lat, dep.lon));
+    if(pts.length > 1){
+      const pl = document.createElementNS("http://www.w3.org/2000/svg", "polyline");
+      pl.setAttribute("points", pts.map(p => p.x + "," + p.y).join(" "));
+      pl.setAttribute("fill", "none"); pl.setAttribute("stroke", col); pl.setAttribute("stroke-width", "3"); pl.setAttribute("stroke-dasharray", "8 6"); pl.setAttribute("opacity", ".75");
+      svg.appendChild(pl);
+    }
+    (f.stops || []).forEach((s, j) => { if(s.lat != null) add("stop" + (s.st === "done" || s.st === "skip" ? " done" : ""), s.lat, s.lon, String(j + 1), col, (j + 1) + ". " + s.t + (s.eta != null && s.st !== "done" ? " · " + fmt(s.eta) : "")); });
+    if(f.lat != null) add("car", f.lat, f.lon, f.fahrzeug, col, f.fahrzeug, () => select(f.fahrzeug));
+  });
+}
+function draw(){ drawTiles(); drawOverlay(); }
+function fit(){
+  if(!data) return;
+  const pts = [data.depot];
+  data.fahrzeuge.forEach(f => { if(sel && sel !== f.fahrzeug) return; if(f.lat != null) pts.push(f); (f.stops || []).forEach(s => { if(s.lat != null && s.st !== "done") pts.push(s); }); });
+  const m = $("map"), W = m.clientWidth - 80, H = m.clientHeight - 80;
+  const la = pts.map(p => p.lat), lo = pts.map(p => p.lon);
+  const c = { lat: (Math.min(...la) + Math.max(...la)) / 2, lon: (Math.min(...lo) + Math.max(...lo)) / 2 };
+  let z = 14;
+  for(; z > 5; z--){ const a = px(Math.max(...la), Math.min(...lo), z), b = px(Math.min(...la), Math.max(...lo), z); if(b.x - a.x <= W && b.y - a.y <= H) break; }
+  view = { lat: c.lat, lon: c.lon, z }; draw();
+}
+// Verschieben & Zoomen
+(() => {
+  const m = $("map"); let st = null;
+  m.addEventListener("pointerdown", e => { if(e.target.closest(".ctl,.mk.car")) return; st = { x: e.clientX, y: e.clientY, c: px(view.lat, view.lon, view.z) }; m.classList.add("drag"); m.setPointerCapture(e.pointerId); });
+  m.addEventListener("pointermove", e => { if(!st) return; const p = ll(st.c.x - (e.clientX - st.x), st.c.y - (e.clientY - st.y), view.z); view.lat = p.lat; view.lon = p.lon; autoFit = false; draw(); });
+  m.addEventListener("pointerup", () => { st = null; m.classList.remove("drag"); });
+  m.addEventListener("wheel", e => { e.preventDefault(); zoom(e.deltaY < 0 ? 1 : -1); }, { passive: false });
+  $("zin").onclick = () => zoom(1); $("zout").onclick = () => zoom(-1); $("fit").onclick = () => { autoFit = true; fit(); };
+  window.addEventListener("resize", draw);
+})();
+function zoom(d){ view.z = Math.max(5, Math.min(18, view.z + d)); autoFit = false; draw(); }
+/* ---------- Liste ---------- */
+function statusText(f){
+  const stops = f.stops || [], cur = stops[f.pos];
+  if(f.phase === "stop" && cur) return "Beim Kunden: " + cur.t;
+  if(f.pause) return "Pause: " + f.pause;
+  if(f.phase === "drive" && cur) return "Fährt zu " + cur.t + " · Ankunft " + fmt(cur.eta);
+  if(f.phase === "drive") return "Rückfahrt zur Fischgärtnerei · Ankunft " + fmt(f.back);
+  if(f.phase === "summary") return "Tour fertig";
+  return "–";
+}
+function select(name){ sel = sel === name ? null : name; autoFit = true; render(); fit(); }
+function render(){
+  const list = $("list"); list.innerHTML = "";
+  if(!data || !data.fahrzeuge.length){ list.innerHTML = '<div class="empty">Gerade ist kein Lieferauto unterwegs.<br><br>Sobald ein Fahrer in der App „Fahrt starten“ drückt, erscheint er hier.</div>'; drawOverlay(); return; }
+  data.fahrzeuge.forEach((f, i) => {
+    const col = COLORS[i % COLORS.length], stops = f.stops || [];
+    const c = document.createElement("div"); c.className = "car" + (sel === f.fahrzeug ? " sel" : ""); c.style.setProperty("--c", col);
+    c.onclick = () => select(f.fahrzeug);
+    const h = document.createElement("h2"); const dot = document.createElement("span"); dot.className = "dot"; h.append(dot, f.fahrzeug + (f.fahrer && f.fahrer !== f.fahrzeug ? " · " + f.fahrer : ""));
+    const st = document.createElement("div"); st.className = "st"; st.textContent = statusText(f);
+    const row = document.createElement("div"); row.className = "row";
+    const chip = (t, cls) => { const s = document.createElement("span"); s.className = "chip " + (cls || ""); s.textContent = t; row.appendChild(s); };
+    const done = stops.filter(s => s.st === "done").length;
+    chip(done + " / " + stops.length + " Stopps");
+    if(f.back != null) chip("zurück ca. " + fmt(f.back));
+    if(f.verz != null && Math.abs(f.verz) >= 5) chip((f.verz > 0 ? "+" : "") + Math.round(f.verz) + " min zum Plan", f.verz > 15 ? "warn" : "");
+    const k = f.kuehl != null ? { c: f.kuehl, abgefragt: data.jetzt - f.alter } : f.kuehlbox;
+    if(k){ const alt = k.abgefragt && data.jetzt - k.abgefragt > 600; const hot = k.c > data.temp_max;
+      chip("Kühlbox " + Number(k.c).toFixed(1).replace(".", ",") + " °C" + (alt ? " (alt)" : ""), hot ? "warn" : alt ? "old" : "ok"); }
+    if(f.alter > 300) chip("Standort " + ago(f.alter), "old");
+    const meta = document.createElement("div"); meta.className = "meta";
+    meta.textContent = "Letzte Meldung " + ago(f.alter) + (f.acc ? " · GPS ±" + Math.round(f.acc) + " m" : "") + (f.startedAt ? " · Start " + new Date(f.startedAt).toLocaleTimeString("de-AT", { hour: "2-digit", minute: "2-digit" }) : "");
+    c.append(h, st, row, meta);
+    const ol = document.createElement("ol");
+    stops.forEach((s, j) => {
+      const li = document.createElement("li"); li.className = s.st === "done" || s.st === "skip" ? "done" : j === f.pos ? "now" : "";
+      li.textContent = s.t + (s.st === "skip" ? " (ausgelassen)" : "");
+      const t = document.createElement("span"); t.textContent = s.st === "done" ? (s.at != null ? "✓ " + fmt(s.at) : "✓") : fmt(s.eta);
+      if(s.tc != null){ t.textContent += " · " + Number(s.tc).toFixed(1).replace(".", ",") + " °C"; }
+      li.appendChild(t); ol.appendChild(li);
+    });
+    if(sel === f.fahrzeug || data.fahrzeuge.length === 1){
+      c.appendChild(ol);
+      const kc = document.createElement("div"); kc.className = "kurve"; c.appendChild(kc); drawKurve(kc, f);
+    }
+    list.appendChild(c);
+  });
+  drawOverlay();
+}
+const kurven = {};
+async function drawKurve(box, f){
+  const von = Math.floor(((f.startedAt || Date.now()) - 3600000) / 1000);
+  let k = kurven[f.fahrzeug];
+  if(!k || Date.now() - k.at > 60000){
+    try{ const r = await fetch("api/kuehlkurve?fahrzeug=" + encodeURIComponent(f.fahrzeug) + "&von=" + von, { cache: "no-store" }); k = kurven[f.fahrzeug] = { at: Date.now(), d: await r.json() }; }catch(e){ return; }
+  }
+  const pts = (k.d.punkte || []), mx = k.d.max ?? data.temp_max;
+  box.innerHTML = "";
+  const h = document.createElement("div"); h.className = "meta"; box.appendChild(h);
+  const mid = new Date(); mid.setHours(0, 0, 0, 0);
+  const a = document.createElement("a"); a.href = "api/kuehlkurve.csv?fahrzeug=" + encodeURIComponent(f.fahrzeug) + "&von=" + Math.floor(mid / 1000); a.textContent = "CSV heute";
+  if(!pts.length){ h.textContent = "Noch keine Logger-Werte für diese Fahrt. "; h.appendChild(a); return; }
+  const T = pts.map(p => p[1]), lo = Math.min(...T, mx) - 1, hi = Math.max(...T, mx) + 1, t0 = pts[0][0], t1 = Math.max(pts[pts.length - 1][0], t0 + 60);
+  const W = 330, H = 90, X = t => (t - t0) / (t1 - t0) * W, Y = c => H - (c - lo) / (hi - lo) * H;
+  const fmtT = ts => new Date(ts * 1000).toLocaleTimeString("de-AT", { hour: "2-digit", minute: "2-digit" });
+  h.textContent = "Kühlbox-Verlauf " + fmtT(t0) + "–" + fmtT(t1) + " · min " + Math.min(...T).toFixed(1).replace(".", ",") + " / max " + Math.max(...T).toFixed(1).replace(".", ",") + " °C · ";
+  h.appendChild(a);
+  const ns = "http://www.w3.org/2000/svg", svg = document.createElementNS(ns, "svg"); svg.setAttribute("viewBox", "0 0 " + W + " " + H); svg.setAttribute("class", "kchart");
+  const lim = document.createElementNS(ns, "line"); lim.setAttribute("x1", 0); lim.setAttribute("x2", W); lim.setAttribute("y1", Y(mx)); lim.setAttribute("y2", Y(mx)); lim.setAttribute("class", "klim"); svg.appendChild(lim);
+  const pl = document.createElementNS(ns, "polyline"); pl.setAttribute("points", pts.map(p => X(p[0]).toFixed(1) + "," + Y(p[1]).toFixed(1)).join(" ")); pl.setAttribute("class", "kline"); svg.appendChild(pl);
+  pts.filter(p => p[1] > mx).forEach(p => { const c = document.createElementNS(ns, "circle"); c.setAttribute("cx", X(p[0])); c.setAttribute("cy", Y(p[1])); c.setAttribute("r", 2.5); c.setAttribute("class", "khot"); svg.appendChild(c); });
+  (f.stops || []).forEach((s, j) => { if(s.st === "done" && s.at != null){ const d = new Date(t0 * 1000); d.setHours(0, 0, 0, 0); const ts = d / 1000 + s.at * 60; if(ts >= t0 && ts <= t1){ const m = document.createElementNS(ns, "text"); m.setAttribute("x", X(ts)); m.setAttribute("y", 10); m.setAttribute("class", "kstop"); m.textContent = j + 1; svg.appendChild(m); } } });
+  box.appendChild(svg);
+}
+async function load(){
+  try{
+    const r = await fetch("api/zentrale", { credentials: "same-origin", cache: "no-store" });
+    if(r.status === 401){ location.href = "login"; return; }
+    data = await r.json();
+    if(sel && !data.fahrzeuge.some(f => f.fahrzeug === sel)) sel = null;
+    $("upd").textContent = "Aktualisiert " + new Date().toLocaleTimeString("de-AT", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+    render(); if(autoFit) fit();
+  }catch(e){ $("upd").textContent = "Keine Verbindung zum Server – neuer Versuch …"; }
+}
+draw(); load(); setInterval(() => { if(!document.hidden) load(); }, 15000);
+</script>
+</body>
+</html>
