@@ -266,7 +266,7 @@ body{background:var(--deep);color:var(--foam);font-family:var(--text);overflow:h
     <button class="back" id="back">Zurück</button>
   </div>
 </div>
-<div id="ver" aria-hidden="true">Stand 05.12. 00:00</div>
+<div id="ver" aria-hidden="true">Stand 05.12. 00:04</div>
 <div id="extras" hidden>
   <button id="btour" class="hot" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm-2 5.5 7 4.5-7 4.5v-9Z"/></svg>Rundfahrt ansehen</button>
   <button id="bshop" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4h-2l-1 2H2v2h2l3 8h10l3-8h2V6h-2l-1-2h-2l-1 2H8L7 4Zm0 16a2 2 0 1 0 0 4 2 2 0 0 0 0-4Zm10 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4Z"/></svg>Hofladen &amp; Bestellen</button>
@@ -550,7 +550,7 @@ async function camFahrt(T){if(T.laeuft)return;T.laeuft=true;const ok=()=>T===cam
 // Echtzeitbild ueberwachen: bleibt es wiederholt stehen, fuer eine Viertelstunde auf den stabilen Videostrom (HLS) wechseln
 function camWache(gen){clearInterval(camWatch);let letzt=-1,steht=0,summe=0,n=0;
   camWatch=setInterval(()=>{const v=$('camvid');if(gen!==camGen||panelKind!=='cam'||!v||!v.srcObject){clearInterval(camWatch);return;}
-    const f=v.getVideoPlaybackQuality?v.getVideoPlaybackQuality().totalVideoFrames:(v.webkitDecodedFrameCount||0);
+    if(v.paused)v.play().catch(()=>{});const f=v.getVideoPlaybackQuality?v.getVideoPlaybackQuality().totalVideoFrames:(v.webkitDecodedFrameCount||0);
     if(letzt>=0&&f===letzt){steht++;summe++;}else steht=0;letzt=f;if(++n>=45){n=0;summe=0;}
     if(steht>=5||summe>=10){clearInterval(camWatch);camNoRtc=Date.now()+15*60000;camStart();}},1000);}
 function camStart(){camStop();const gen=camGen;const body=$('pbody');
