@@ -212,6 +212,12 @@ body{background:var(--deep);color:var(--foam);font-family:var(--text);overflow:h
 #cam{position:absolute;inset:0;display:flex;flex-direction:column;background:#06273d}
 #camimg,#camvid{width:100%;flex:0 0 auto;aspect-ratio:16/9;object-fit:contain;background:#000}
 #camrest{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:clamp(10px,2vh,34px);padding:clamp(8px,2vh,30px)}
+#camhand,#camauto{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:clamp(10px,2vh,34px)}
+#camwo{margin:0;font:500 clamp(22px,4.4vmin,88px)/1.1 var(--display);text-align:center;text-wrap:balance}
+#caminfo{margin:0;text-align:center;font-size:clamp(14px,1.9vmin,38px);color:#d6edf7}
+#camauto .row{display:flex;gap:clamp(8px,1.4vmin,24px);flex-wrap:wrap;justify-content:center}
+#camauto button{border:0;border-radius:999px;padding:.55em 1.2em;font:700 clamp(14px,1.9vmin,36px) var(--text);cursor:pointer;background:rgba(255,255,255,.16);color:var(--foam)}
+#camauto #camnoch{background:var(--drop);color:var(--ink)}
 #camtxt{margin:0;text-align:center;font-size:clamp(14px,1.9vmin,38px);color:#d6edf7;max-width:28em}
 #camnote{position:absolute;inset:auto 0 50% 0;padding:.6em;text-align:center;font-size:clamp(13px,1.7vmin,30px);background:rgba(6,39,61,.85);color:#d6edf7}
 #camctl{display:grid;grid-template-columns:repeat(3,auto);gap:clamp(8px,1.4vmin,26px);align-items:center;justify-items:center}
@@ -260,7 +266,7 @@ body{background:var(--deep);color:var(--foam);font-family:var(--text);overflow:h
     <button class="back" id="back">Zurück</button>
   </div>
 </div>
-<div id="ver" aria-hidden="true">Stand 04.12. 17:56</div>
+<div id="ver" aria-hidden="true">Stand 04.12. 18:41</div>
 <div id="extras" hidden>
   <button id="btour" class="hot" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm-2 5.5 7 4.5-7 4.5v-9Z"/></svg>Rundfahrt ansehen</button>
   <button id="bshop" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4h-2l-1 2H2v2h2l3 8h10l3-8h2V6h-2l-1-2h-2l-1 2H8L7 4Zm0 16a2 2 0 1 0 0 4 2 2 0 0 0 0-4Zm10 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4Z"/></svg>Hofladen &amp; Bestellen</button>
@@ -466,8 +472,8 @@ addEventListener('contextmenu',e=>e.preventDefault());
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&state!=='idle')try{if(navigator.wakeLock)navigator.wakeLock.request('screen').catch(()=>{});}catch(e){}});
 show('idle');
 // ---- Hofladen und Kamera -------------------------------------------------
-const CAM='camera.aquakultur_zoom_clear',PTZ='button.aquakultur_zoom_ptz_',ZOOM='number.aquakultur_zoom_zoom',CODE='6693';
-let panelKind=null,camTimer=0,camHls=null,camRtc=null,camGen=0,codeOk=false,codeBuf='',codeThen=null;
+const CAM='camera.aquakultur_zoom_clear',PTZ='button.aquakultur_zoom_ptz_',ZOOM='number.aquakultur_zoom_zoom',PRESET='select.aquakultur_zoom_ptz_preset',CAM_HALT_S=10,CODE='6693';
+let panelKind=null,camTimer=0,camHls=null,camRtc=null,camGen=0,camWatch=0,camNoRtc=0,camT=null,codeOk=false,codeBuf='',codeThen=null;
 function haTokens(){try{return JSON.parse(localStorage.getItem('hassTokens')||'null');}catch(e){return null;}}
 async function haToken(){const t=haTokens();if(!t)return null;
   if(t.expires&&t.expires>Date.now()+30000)return t.access_token;
@@ -496,7 +502,7 @@ async function camUrlHls(){                                        // HLS: Home 
       else if(m.type==='auth_invalid'){clearTimeout(t);fertig(null);}
       else if(m.id===1){clearTimeout(t);fertig(m.success&&m.result&&m.result.url||null);}};});}
 function camRtcStop(){const r=camRtc;camRtc=null;if(!r)return;try{r.ws.close();}catch(_){}try{r.pc.close();}catch(_){}}
-function camStop(){camGen++;clearInterval(camTimer);try{camHls&&camHls.destroy();}catch(_){}camHls=null;camRtcStop();}
+function camStop(){camGen++;clearInterval(camTimer);clearInterval(camWatch);try{camHls&&camHls.destroy();}catch(_){}camHls=null;camRtcStop();}
 async function camWebrtc(gen){                                     // WebRTC ueber den go2rtc in Home Assistant: Echtzeit, ohne Puffer, ruckelt nicht
   if(!window.RTCPeerConnection)return false;
   const tk=await haToken();if(!tk||gen!==camGen)return false;
@@ -533,10 +539,31 @@ async function camWebrtc(gen){                                     // WebRTC ueb
           else if(e.type==='candidate'&&e.candidate)await pc.addIceCandidate(e.candidate).catch(()=>{});
           else if(e.type==='error'){if(ok)neu();else fertig(false);}}
       }catch(x){if(!ok)fertig(false);}};});}
+function camZeig(){const T=camT,auto=!!(T&&T.namen&&!T.hand);if(!$('camauto'))return;$('camauto').hidden=!auto;$('camhand').hidden=auto;
+  if(auto){$('camwo').textContent=T.i>=0?String(T.namen[T.i]).replace(/^\d+[\s._-]*/,''):'';$('camnoch').hidden=!T.fertig;
+    $('caminfo').textContent=T.fertig?'Die Rundfahrt der Kamera ist zu Ende.':'Die Kamera fährt von selbst durch die Anlage.';}}
+async function camFahrt(T){if(T.laeuft)return;T.laeuft=true;const ok=()=>T===camT&&panelKind==='cam'&&!T.hand;
+  for(T.i=0;T.i<T.namen.length&&ok();T.i++){camZeig();await ha('/api/services/select/select_option',{entity_id:PRESET,option:T.namen[T.i]});arm();
+    await new Promise(r=>setTimeout(r,CAM_HALT_S*1000));}
+  if(ok()){T.i=0;T.fertig=true;await ha('/api/services/select/select_option',{entity_id:PRESET,option:T.namen[0]});camZeig();}   // am Ende zurueck zur ersten Position
+  T.laeuft=false;}
+// Echtzeitbild ueberwachen: bleibt es wiederholt stehen, fuer eine Viertelstunde auf den stabilen Videostrom (HLS) wechseln
+function camWache(gen){clearInterval(camWatch);let letzt=-1,steht=0,summe=0,n=0;
+  camWatch=setInterval(()=>{const v=$('camvid');if(gen!==camGen||panelKind!=='cam'||!v||!v.srcObject){clearInterval(camWatch);return;}
+    const f=v.getVideoPlaybackQuality?v.getVideoPlaybackQuality().totalVideoFrames:(v.webkitDecodedFrameCount||0);
+    if(letzt>=0&&f===letzt){steht++;summe++;}else steht=0;letzt=f;if(++n>=45){n=0;summe=0;}
+    if(steht>=5||summe>=10){clearInterval(camWatch);camNoRtc=Date.now()+15*60000;camStart();}},1000);}
 function camStart(){camStop();const gen=camGen;const body=$('pbody');
   body.innerHTML='<div id="cam"><img id="camimg" alt="Kamerabild Aquakultur">'
-    +'<div id="camrest">'+camCtl()+'<p id="camtxt">Pfeile gedrückt halten dreht die Kamera, ＋ und － zoomen.</p></div></div>'
+    +'<div id="camrest"><div id="camhand">'+camCtl()+'<p id="camtxt">Pfeile gedrückt halten dreht die Kamera, ＋ und － zoomen.</p></div>'
+    +'<div id="camauto" hidden><p id="camwo"></p><p id="caminfo">Die Kamera fährt von selbst durch die Anlage.</p><div class="row"><button type="button" id="camnoch" hidden>Nochmal fahren</button><button type="button" id="camselbst">Selbst steuern</button></div></div></div></div>'
     +'<div id="camnote" hidden></div>';
+  $('camnoch').onclick=()=>{if(camT){camT.i=-1;camT.fertig=false;camFahrt(camT);}arm();};
+  $('camselbst').onclick=()=>askCode(()=>{if(camT){camT.hand=true;}camZeig();});
+  if(!camT){camT={namen:null,i:-1,fertig:false,hand:false};const T=camT;                 // feste Kamerafahrt: die in der Kamera gespeicherten Positionen der Reihe nach
+    ha('/api/states/'+PRESET).then(st=>{if(T!==camT)return;const o=(st&&st.attributes&&st.attributes.options||[]).filter(n=>n&&String(n).trim());
+      if(o.length>=2){T.namen=o.slice().sort((a,b)=>String(a).localeCompare(String(b),'de',{numeric:true}));camFahrt(T);}camZeig();});}
+  camZeig();
   const halt=()=>ha('/api/services/button/press',{entity_id:PTZ+'stop'});
   const dreh=(id,r)=>{const el=$(id);el.addEventListener('pointerdown',e=>{e.preventDefault();ha('/api/services/button/press',{entity_id:PTZ+r});});
     ['pointerup','pointerleave','pointercancel'].forEach(ev=>el.addEventListener(ev,halt));};
@@ -550,7 +577,7 @@ function camStart(){camStop();const gen=camGen;const body=$('pbody');
       $('camnote').textContent='Kein Zugang zur Kamera: An diesem Bildschirm einmal bei Home Assistant anmelden.';return;}
     $('camnote').hidden=true;$('camimg').src='/api/camera_proxy_stream/'+CAM+'?token='+st.attributes.access_token+'&t='+Date.now();};
   bild();clearInterval(camTimer);camTimer=setInterval(bild,240000);
-  camWebrtc(gen).then(ok=>{if(ok||gen!==camGen||panelKind!=='cam')return;              // klappt WebRTC nicht: wie bisher HLS, sonst Einzelbilder
+  (Date.now()<camNoRtc?Promise.resolve(false):camWebrtc(gen)).then(ok=>{if(ok&&gen===camGen)camWache(gen);if(ok||gen!==camGen||panelKind!=='cam')return;              // klappt WebRTC nicht: wie bisher HLS, sonst Einzelbilder
   camUrlHls().then(u=>{if(!u||gen!==camGen||panelKind!=='cam')return;                                  // gelingt der Videostrom, loest er die Einzelbilder ab
     const v=document.createElement('video');v.id='camvid';v.autoplay=true;v.muted=true;v.playsInline=true;v.setAttribute('playsinline','');
     const img=$('camimg');if(!img)return;img.replaceWith(v);
@@ -574,7 +601,7 @@ function openPanel(kind){const P=$('panel');
   $('ptitle').textContent=kind==='shop'?'Fischgärtnerei – Hofladen':kind==='vid'?'Videos aus der Fischgärtnerei':'Kamera Aquakultur';
   if(kind==='shop')$('pbody').innerHTML='<div id="web"><iframe id="shopfr" title="Fischgärtnerei" sandbox="allow-scripts allow-same-origin allow-forms" src="https://www.fischgaertnerei.at/uber-uns"></iframe></div>';
   else if(kind==='vid')vidStart();
-  else camStart();
+  else{camT=null;camStart();}
   joinUpd();arm();}
 // ---- Videos: die neuesten Instagram-Beiträge als eingebettete Spieler. Sie laufen ohne Anmeldung; neue Fenster sind gesperrt.
 const IG_FEST=['DgbEWDWNXOY','DgYU1omob3B','DgVbwLRIPu5','DgSoyCuo4WU','DgPHOLdgEz2','DgNjfMlo4_Q'];
@@ -601,7 +628,7 @@ function kino(body,liste){body.innerHTML='<div id="kino"><video playsinline prel
 addEventListener('message',e=>{if(!/(^|\.)instagram\.com$/.test((()=>{try{return new URL(e.origin).hostname;}catch(_){return '';}})()))return;   // Instagram meldet die passende Hoehe seines Spielers
   let d=e.data;try{if(typeof d==='string')d=JSON.parse(d);}catch(_){return;}if(!d||d.type!=='MEASURE'||!d.details||!(d.details.height>100))return;
   const f=[...document.querySelectorAll('#vids iframe')].find(x=>x.contentWindow===e.source);if(f&&f.src==='about:blank')return;if(f){f.style.aspectRatio='auto';f.style.height=Math.round(d.details.height)+'px';}});
-function closePanel(){camStop();document.documentElement.classList.remove('split');if($('count'))buildCount();$('panel').hidden=true;$('pbody').textContent='';panelKind=null;$('code').hidden=true;
+function closePanel(){camT=null;camStop();document.documentElement.classList.remove('split');if($('count'))buildCount();$('panel').hidden=true;$('pbody').textContent='';panelKind=null;$('code').hidden=true;
   const d=$('panel').closest('.pane');if(d){document.body.insertBefore($('panel'),$('stage'));$('panel').classList.remove('inpane');d.remove();want=rahmen().length;if(!$('stage').querySelector('.pane')&&state==='play'){toIdle();return;}}
   joinUpd();arm();}
 function askCode(dann){codeThen=dann;codeBuf='';$('cdots').textContent='';$('code').hidden=false;}
