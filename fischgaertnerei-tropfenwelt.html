@@ -198,7 +198,16 @@ body{background:var(--deep);color:var(--foam);font-family:var(--text);overflow:h
 #web iframe{width:143%;height:143%;transform:scale(.7);transform-origin:top left}
 /* Videos: Instagram-Beiträge der Fischgärtnerei, ohne Anmeldung abspielbar */
 #vids{position:absolute;inset:0;overflow-y:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,380px),1fr));align-content:start;gap:clamp(8px,1.2vmin,22px);padding:clamp(8px,1.2vmin,22px);background:var(--deep)}
-#vids iframe{width:100%;aspect-ratio:9/19;border:0;border-radius:clamp(8px,1vmin,18px);background:#fff;display:block}
+#vids iframe{width:100%;aspect-ratio:9/16;border:0;border-radius:clamp(8px,1vmin,18px);background:#fff;display:block}
+#vids .ig{position:relative;min-width:0}
+#vids .ig button{position:absolute;right:.5em;bottom:.5em;border:0;border-radius:999px;padding:.5em 1em;background:var(--drop);color:var(--ink);font:700 clamp(14px,1.7vmin,30px) var(--text);cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.4)}
+/* eigene Videodateien: eins nach dem anderen */
+#kino{position:absolute;inset:0;background:#000;display:flex;flex-direction:column}
+#kino video{flex:1;min-height:0;width:100%;object-fit:contain;background:#000}
+#kino .bar{flex:none;display:flex;align-items:center;justify-content:center;gap:clamp(8px,1.4vmin,24px);padding:clamp(6px,1vmin,16px);background:var(--deep)}
+#kino .bar button{border:0;border-radius:999px;min-width:3.2em;padding:.55em 1.1em;background:rgba(255,255,255,.16);color:var(--foam);font:700 clamp(15px,2vmin,36px) var(--text);cursor:pointer}
+#kino .bar button:active{background:var(--drop);color:var(--ink)}
+#kino .bar span{color:#d6edf7;font:600 clamp(13px,1.6vmin,28px) var(--text);min-width:4em;text-align:center}
 #vids p{grid-column:1/-1;margin:0;padding:.4em;text-align:center;color:#d6edf7;font-size:clamp(14px,1.7vmin,30px)}
 #cam{position:absolute;inset:0;display:flex;flex-direction:column;background:#06273d}
 #camimg,#camvid{width:100%;flex:0 0 auto;aspect-ratio:16/9;object-fit:contain;background:#000}
@@ -251,7 +260,7 @@ body{background:var(--deep);color:var(--foam);font-family:var(--text);overflow:h
     <button class="back" id="back">Zurück</button>
   </div>
 </div>
-<div id="ver" aria-hidden="true">Stand 04.12. 17:47</div>
+<div id="ver" aria-hidden="true">Stand 04.12. 17:56</div>
 <div id="extras" hidden>
   <button id="btour" class="hot" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm-2 5.5 7 4.5-7 4.5v-9Z"/></svg>Rundfahrt ansehen</button>
   <button id="bshop" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4h-2l-1 2H2v2h2l3 8h10l3-8h2V6h-2l-1-2h-2l-1 2H8L7 4Zm0 16a2 2 0 1 0 0 4 2 2 0 0 0 0-4Zm10 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4Z"/></svg>Hofladen &amp; Bestellen</button>
@@ -569,14 +578,29 @@ function openPanel(kind){const P=$('panel');
   joinUpd();arm();}
 // ---- Videos: die neuesten Instagram-Beiträge als eingebettete Spieler. Sie laufen ohne Anmeldung; neue Fenster sind gesperrt.
 const IG_FEST=['DgbEWDWNXOY','DgYU1omob3B','DgVbwLRIPu5','DgSoyCuo4WU','DgPHOLdgEz2','DgNjfMlo4_Q'];
-async function vidStart(){const body=$('pbody');body.innerHTML='<div id="vids"><p>Antippen startet ein Video.</p></div>';const v=body.firstChild;let codes=IG_FEST;
-  try{const r=await fetch('instagram.json?t='+Date.now(),{cache:'no-store'});if(r.ok){const j=await r.json();if(Array.isArray(j)&&j.length)codes=j.filter(c=>/^[A-Za-z0-9_-]{6,20}$/.test(c)).slice(0,12);}}catch(e){}
+async function vidStart(){const body=$('pbody');body.innerHTML='<div id="vids"><p>Videos werden geladen …</p></div>';const v=body.firstChild;let codes=IG_FEST,lokal=[];
+  try{const r=await fetch('videos/videos.json?t='+Date.now(),{cache:'no-store'});if(r.ok){const j=await r.json();if(Array.isArray(j))lokal=j.filter(n=>typeof n==='string'&&/^[^\/\\?#]+\.(mp4|m4v|webm|mov)$/i.test(n));}}catch(e){}
   if(panelKind!=='vid'||!v.isConnected)return;
-  codes.forEach(c=>{const f=document.createElement('iframe');f.title='Video der Fischgärtnerei';f.loading='lazy';f.setAttribute('sandbox','allow-scripts allow-same-origin');f.setAttribute('allow','autoplay; encrypted-media; fullscreen');
-    f.setAttribute('scrolling','no');f.src='https://www.instagram.com/reel/'+c+'/embed/';v.appendChild(f);});}
+  if(lokal.length){kino(body,lokal);return;}                              // eigene Dateien am Home Assistant: volle Qualitaet, eins nach dem anderen
+  try{const r=await fetch('instagram.json?t='+Date.now(),{cache:'no-store'});if(r.ok){const j=await r.json();if(Array.isArray(j)&&j.length)codes=j.filter(c=>/^[A-Za-z0-9_-]{6,20}$/.test(c)).slice(0,12);}}catch(e){}
+  if(panelKind!=='vid'||!v.isConnected)return;v.firstChild.textContent='Antippen startet ein Video. „Nochmal“ lädt es neu.';
+  codes.forEach(c=>{const d=document.createElement('div');d.className='ig';const f=document.createElement('iframe');f.title='Video der Fischgärtnerei';f.loading='lazy';f.setAttribute('sandbox','allow-scripts allow-same-origin');f.setAttribute('allow','autoplay; encrypted-media; fullscreen');
+    f.setAttribute('scrolling','no');const u='https://www.instagram.com/reel/'+c+'/embed/';f.src=u;const b=document.createElement('button');b.type='button';b.textContent='↻ Nochmal';b.onclick=()=>{f.src='about:blank';setTimeout(()=>{f.src=u;},60);arm();};
+    d.appendChild(f);d.appendChild(b);v.appendChild(d);});}
+// Abspieler fuer eigene Videodateien: laeuft durch, beginnt nach dem letzten wieder von vorn, jedes Video beliebig oft
+function kino(body,liste){body.innerHTML='<div id="kino"><video playsinline preload="auto"></video><div class="bar"><button type="button" data-a="-1" aria-label="Voriges Video">◀</button><button type="button" data-a="p" aria-label="Pause oder weiter">❚❚</button><button type="button" data-a="1" aria-label="Nächstes Video">▶</button><span></span><button type="button" data-a="m" aria-label="Ton an oder aus">Ton aus</button></div></div>';
+  const k=body.firstChild,v=k.querySelector('video'),lab=k.querySelector('span'),bp=k.querySelector('[data-a=p]'),bm=k.querySelector('[data-a=m]');let i=0,fehl=0;
+  const zeig=n=>{i=(n+liste.length)%liste.length;lab.textContent=(i+1)+' / '+liste.length;v.src='videos/'+encodeURIComponent(liste[i]);const pr=v.play();if(pr&&pr.catch)pr.catch(()=>{v.muted=true;bm.textContent='Ton an';const q=v.play();if(q&&q.catch)q.catch(()=>{});});};
+  v.addEventListener('ended',()=>{fehl=0;zeig(i+1);});v.addEventListener('playing',()=>{fehl=0;bp.textContent='❚❚';arm();});v.addEventListener('pause',()=>{bp.textContent='▶ Weiter';});
+  v.addEventListener('timeupdate',()=>{if(!v.paused&&Math.floor(v.currentTime)%20===0)arm();});                 // ein laufendes Video gilt nicht als Leerlauf
+  v.addEventListener('error',()=>{if(++fehl<liste.length)zeig(i+1);else lab.textContent='Kein Video abspielbar';});   // Datei nicht abspielbar: naechste
+  v.onclick=()=>{if(v.paused)v.play();else v.pause();arm();};
+  k.querySelector('.bar').onclick=e=>{const a=e.target.closest('button');if(!a)return;const w=a.dataset.a;arm();
+    if(w==='p'){if(v.paused)v.play();else v.pause();}else if(w==='m'){v.muted=!v.muted;bm.textContent=v.muted?'Ton an':'Ton aus';}else{fehl=0;zeig(i+(+w));}};
+  zeig(0);}
 addEventListener('message',e=>{if(!/(^|\.)instagram\.com$/.test((()=>{try{return new URL(e.origin).hostname;}catch(_){return '';}})()))return;   // Instagram meldet die passende Hoehe seines Spielers
   let d=e.data;try{if(typeof d==='string')d=JSON.parse(d);}catch(_){return;}if(!d||d.type!=='MEASURE'||!d.details||!(d.details.height>100))return;
-  const f=[...document.querySelectorAll('#vids iframe')].find(x=>x.contentWindow===e.source);if(f){f.style.aspectRatio='auto';f.style.height=Math.round(d.details.height)+'px';}});
+  const f=[...document.querySelectorAll('#vids iframe')].find(x=>x.contentWindow===e.source);if(f&&f.src==='about:blank')return;if(f){f.style.aspectRatio='auto';f.style.height=Math.round(d.details.height)+'px';}});
 function closePanel(){camStop();document.documentElement.classList.remove('split');if($('count'))buildCount();$('panel').hidden=true;$('pbody').textContent='';panelKind=null;$('code').hidden=true;
   const d=$('panel').closest('.pane');if(d){document.body.insertBefore($('panel'),$('stage'));$('panel').classList.remove('inpane');d.remove();want=rahmen().length;if(!$('stage').querySelector('.pane')&&state==='play'){toIdle();return;}}
   joinUpd();arm();}

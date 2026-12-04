@@ -37,6 +37,23 @@ def main():
         geaendert.append(name)
     print("aktualisiert:", geaendert if geaendert else "nichts")
     instagram()
+    videos()
+
+def videos():
+    """Listet die Videodateien im Ordner videos/ nach videos/videos.json (Reihenfolge nach Dateiname).
+    Der Kiosk spielt sie der Reihe nach ab; ist der Ordner leer, zeigt er die Instagram-Ansicht."""
+    import json
+    ordner = ZIEL + "videos/"
+    try:
+        os.makedirs(ordner, exist_ok=True)
+        namen = sorted(n for n in os.listdir(ordner)
+                       if n.lower().endswith((".mp4", ".m4v", ".webm", ".mov")) and not n.startswith("."))
+        with open(ordner + "videos.json.neu", "w") as f:
+            json.dump(namen, f)
+        os.replace(ordner + "videos.json.neu", ordner + "videos.json")
+        print("Videos im Ordner:", len(namen))
+    except Exception as e:
+        print("Videos: Liste nicht geschrieben (%s)" % e)
 
 def instagram():
     """Schreibt die Kurzcodes der neuesten Instagram-Beitraege nach instagram.json (fuer die Video-Ansicht).
