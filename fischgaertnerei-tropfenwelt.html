@@ -266,7 +266,7 @@ body{background:var(--deep);color:var(--foam);font-family:var(--text);overflow:h
     <button class="back" id="back">Zurück</button>
   </div>
 </div>
-<div id="ver" aria-hidden="true">Stand 04.12. 18:41</div>
+<div id="ver" aria-hidden="true">Stand 05.12. 00:00</div>
 <div id="extras" hidden>
   <button id="btour" class="hot" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm-2 5.5 7 4.5-7 4.5v-9Z"/></svg>Rundfahrt ansehen</button>
   <button id="bshop" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4h-2l-1 2H2v2h2l3 8h10l3-8h2V6h-2l-1-2h-2l-1 2H8L7 4Zm0 16a2 2 0 1 0 0 4 2 2 0 0 0 0-4Zm10 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4Z"/></svg>Hofladen &amp; Bestellen</button>
@@ -583,6 +583,8 @@ function camStart(){camStop();const gen=camGen;const body=$('pbody');
     const img=$('camimg');if(!img)return;img.replaceWith(v);
     try{camHls&&camHls.destroy();}catch(_){}
     camHls=new window.Hls({liveSyncDurationCount:3,maxBufferLength:10});camHls.loadSource(u);camHls.attachMedia(v);
+    clearInterval(camWatch);camWatch=setInterval(()=>{if(gen!==camGen||!v.isConnected){clearInterval(camWatch);return;}   // stabiles Video darf nie auf Pause stehen bleiben und nicht zu weit hinterherhinken
+      if(v.paused&&v.readyState>=2)v.play().catch(()=>{});const n=v.buffered.length;if(n&&v.buffered.end(n-1)-v.currentTime>25)v.currentTime=v.buffered.end(n-1)-6;},2000);
     let rettung=0;
     camHls.on(window.Hls.Events.ERROR,(_e,d)=>{if(!d||!d.fatal)return;
       if(rettung<4){rettung++;                                                     // kleine Aussetzer abfangen, statt gleich aufzugeben
