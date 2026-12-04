@@ -458,7 +458,7 @@ document.addEventListener('visibilitychange',()=>{if(!document.hidden&&state!=='
 show('idle');
 // ---- Hofladen und Kamera -------------------------------------------------
 const CAM='camera.aquakultur_zoom_clear',PTZ='button.aquakultur_zoom_ptz_',ZOOM='number.aquakultur_zoom_zoom',CODE='6693';
-let panelKind=null,camTimer=0,camHls=null,codeOk=false,codeBuf='',codeThen=null;
+let panelKind=null,camTimer=0,camHls=null,camRtc=null,camGen=0,codeOk=false,codeBuf='',codeThen=null;
 function haTokens(){try{return JSON.parse(localStorage.getItem('hassTokens')||'null');}catch(e){return null;}}
 async function haToken(){const t=haTokens();if(!t)return null;
   if(t.expires&&t.expires>Date.now()+30000)return t.access_token;
@@ -486,7 +486,45 @@ async function camUrlHls(){                                        // HLS: Home 
       else if(m.type==='auth_ok')ws.send(JSON.stringify({id:1,type:'camera/stream',entity_id:CAM,format:'hls'}));
       else if(m.type==='auth_invalid'){clearTimeout(t);fertig(null);}
       else if(m.id===1){clearTimeout(t);fertig(m.success&&m.result&&m.result.url||null);}};});}
-function camStart(){const body=$('pbody');
+function camRtcStop(){const r=camRtc;camRtc=null;if(!r)return;try{r.ws.close();}catch(_){}try{r.pc.close();}catch(_){}}
+function camStop(){camGen++;clearInterval(camTimer);try{camHls&&camHls.destroy();}catch(_){}camHls=null;camRtcStop();}
+async function camWebrtc(gen){                                     // WebRTC ueber den go2rtc in Home Assistant: Echtzeit, ohne Puffer, ruckelt nicht
+  if(!window.RTCPeerConnection)return false;
+  const tk=await haToken();if(!tk||gen!==camGen)return false;
+  return await new Promise(res=>{let done=false,ok=false,sid=null,nr=1,wieder=0;const pend=[];
+    const fertig=x=>{if(done)return;done=true;ok=x;clearTimeout(t);if(!x)camRtcStop();res(x);};
+    const t=setTimeout(()=>fertig(false),12000);
+    const neu=()=>{if(!ok||gen!==camGen||panelKind!=='cam')return;camRtcStop();camGen++;const g2=camGen;   // Verbindung weg (z. B. Home Assistant neu gestartet): neu aufbauen
+      setTimeout(()=>{if(g2===camGen&&panelKind==='cam')camStart();},3000);};
+    let ws,pc;
+    try{ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/api/websocket');pc=new RTCPeerConnection({iceServers:[]});}catch(e){return fertig(false);}
+    camRtc={ws:ws,pc:pc};
+    pc.addTransceiver('video',{direction:'recvonly'});
+    const kand=c=>{try{ws.send(JSON.stringify({id:++nr,type:'camera/webrtc/candidate',entity_id:CAM,session_id:sid,candidate:c}));}catch(_){}};
+    pc.onicecandidate=e=>{if(!e.candidate)return;const c={candidate:e.candidate.candidate,sdpMid:e.candidate.sdpMid,sdpMLineIndex:e.candidate.sdpMLineIndex};if(sid)kand(c);else pend.push(c);};
+    pc.ontrack=e=>{if(e.track.kind!=='video'||gen!==camGen)return;
+      const v=document.createElement('video');v.id='camvid';v.autoplay=true;v.muted=true;v.playsInline=true;v.setAttribute('playsinline','');
+      v.style.cssText='position:absolute;width:2px;height:2px;opacity:0';v.srcObject=new MediaStream([e.track]);
+      v.addEventListener('loadeddata',()=>{const img=$('camimg');if(gen!==camGen||!img){v.remove();return;}
+        v.style.cssText='';img.replaceWith(v);clearInterval(camTimer);fertig(true);},{once:true});
+      ($('cam')||document.body).appendChild(v);};
+    pc.onconnectionstatechange=()=>{const z=pc.connectionState;
+      if(z==='failed'||z==='closed'){if(ok)neu();else fertig(false);}
+      else if(z==='disconnected'){clearTimeout(wieder);wieder=setTimeout(()=>{if(pc.connectionState!=='connected')neu();},6000);}};
+    ws.onclose=()=>{if(ok)neu();else fertig(false);};
+    ws.onmessage=async ev=>{let m;try{m=JSON.parse(ev.data);}catch(_){return;}
+      try{
+        if(m.type==='auth_required')ws.send(JSON.stringify({type:'auth',access_token:tk}));
+        else if(m.type==='auth_invalid')fertig(false);
+        else if(m.type==='auth_ok'){const o=await pc.createOffer();await pc.setLocalDescription(o);ws.send(JSON.stringify({id:1,type:'camera/webrtc/offer',entity_id:CAM,offer:o.sdp}));}
+        else if(m.id===1&&m.type==='result'&&!m.success)fertig(false);
+        else if(m.id===1&&m.type==='event'){const e=m.event||{};
+          if(e.type==='session'){sid=e.session_id;pend.splice(0).forEach(kand);}
+          else if(e.type==='answer')await pc.setRemoteDescription({type:'answer',sdp:e.answer});
+          else if(e.type==='candidate'&&e.candidate)await pc.addIceCandidate(e.candidate).catch(()=>{});
+          else if(e.type==='error'){if(ok)neu();else fertig(false);}}
+      }catch(x){if(!ok)fertig(false);}};});}
+function camStart(){camStop();const gen=camGen;const body=$('pbody');
   body.innerHTML='<div id="cam"><img id="camimg" alt="Kamerabild Aquakultur">'
     +'<div id="camrest">'+camCtl()+'<p id="camtxt">Pfeile gedrückt halten dreht die Kamera, ＋ und － zoomen.</p></div></div>'
     +'<div id="camnote" hidden></div>';
@@ -503,7 +541,8 @@ function camStart(){const body=$('pbody');
       $('camnote').textContent='Kein Zugang zur Kamera: An diesem Bildschirm einmal bei Home Assistant anmelden.';return;}
     $('camnote').hidden=true;$('camimg').src='/api/camera_proxy_stream/'+CAM+'?token='+st.attributes.access_token+'&t='+Date.now();};
   bild();clearInterval(camTimer);camTimer=setInterval(bild,240000);
-  camUrlHls().then(u=>{if(!u||panelKind!=='cam')return;                                  // gelingt der Videostrom, loest er die Einzelbilder ab
+  camWebrtc(gen).then(ok=>{if(ok||gen!==camGen||panelKind!=='cam')return;              // klappt WebRTC nicht: wie bisher HLS, sonst Einzelbilder
+  camUrlHls().then(u=>{if(!u||gen!==camGen||panelKind!=='cam')return;                                  // gelingt der Videostrom, loest er die Einzelbilder ab
     const v=document.createElement('video');v.id='camvid';v.autoplay=true;v.muted=true;v.playsInline=true;v.setAttribute('playsinline','');
     const img=$('camimg');if(!img)return;img.replaceWith(v);
     try{camHls&&camHls.destroy();}catch(_){}
@@ -515,11 +554,11 @@ function camStart(){const body=$('pbody');
         else if(d.type===window.Hls.ErrorTypes.MEDIA_ERROR){try{camHls.recoverMediaError();return;}catch(_){}}}
       try{camHls.destroy();}catch(_){}camHls=null;                                  // es geht wirklich nicht: zurueck zu den Einzelbildern
       const ni=document.createElement('img');ni.id='camimg';ni.alt='Kamerabild Aquakultur';v.replaceWith(ni);bild();});
-    clearInterval(camTimer);camTimer=setInterval(()=>{},600000);});}
+    clearInterval(camTimer);camTimer=setInterval(()=>{},600000);});});}
 function openPanel(kind){const P=$('panel');
   if(state==='play'&&!solo){                                              // waehrend gespielt wird: Hofladen, Kamera und Videos sind ein Feld wie die Spielfelder
-    if(!P.closest('.pane')){const d=neuesFeld('panel');if(!d)return;clearInterval(camTimer);try{camHls&&camHls.destroy();}catch(_){}camHls=null;$('pbody').textContent='';d.appendChild(P);P.classList.add('inpane');}
-    else{clearInterval(camTimer);try{camHls&&camHls.destroy();}catch(_){}camHls=null;}
+    if(!P.closest('.pane')){const d=neuesFeld('panel');if(!d)return;camStop();$('pbody').textContent='';d.appendChild(P);P.classList.add('inpane');}
+    else{camStop();}
     document.documentElement.classList.remove('split');}
   else document.documentElement.classList.add('split');
   panelKind=kind;codeOk=false;P.classList.remove('full');P.hidden=false;
@@ -538,7 +577,7 @@ async function vidStart(){const body=$('pbody');body.innerHTML='<div id="vids"><
 addEventListener('message',e=>{if(!/(^|\.)instagram\.com$/.test((()=>{try{return new URL(e.origin).hostname;}catch(_){return '';}})()))return;   // Instagram meldet die passende Hoehe seines Spielers
   let d=e.data;try{if(typeof d==='string')d=JSON.parse(d);}catch(_){return;}if(!d||d.type!=='MEASURE'||!d.details||!(d.details.height>100))return;
   const f=[...document.querySelectorAll('#vids iframe')].find(x=>x.contentWindow===e.source);if(f){f.style.aspectRatio='auto';f.style.height=Math.round(d.details.height)+'px';}});
-function closePanel(){clearInterval(camTimer);try{camHls&&camHls.destroy();}catch(_){}camHls=null;document.documentElement.classList.remove('split');if($('count'))buildCount();$('panel').hidden=true;$('pbody').textContent='';panelKind=null;$('code').hidden=true;
+function closePanel(){camStop();document.documentElement.classList.remove('split');if($('count'))buildCount();$('panel').hidden=true;$('pbody').textContent='';panelKind=null;$('code').hidden=true;
   const d=$('panel').closest('.pane');if(d){document.body.insertBefore($('panel'),$('stage'));$('panel').classList.remove('inpane');d.remove();want=rahmen().length;if(!$('stage').querySelector('.pane')&&state==='play'){toIdle();return;}}
   joinUpd();arm();}
 function askCode(dann){codeThen=dann;codeBuf='';$('cdots').textContent='';$('code').hidden=false;}
