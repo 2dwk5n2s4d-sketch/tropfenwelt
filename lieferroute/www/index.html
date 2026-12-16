@@ -259,7 +259,10 @@ button,.btn{min-height:48px}
 .ropts{padding:4px 12px 12px;background:var(--tint)}
 .ropts .seg{margin:8px 0 0;border:0;background:var(--surface)}
 .ropts input{margin-top:8px}
-.rtime input[type=time]{flex:1;border:0;background:transparent;padding:0;font-weight:700;width:auto;text-align:left}
+.rtime input[type=time],.rtime input[type=date]{border:0;background:transparent;padding:0;font-weight:700;width:auto;text-align:left;min-height:28px}
+.rtime input[type=date]{flex:1;min-width:0}
+.rtime input[type=date].future{color:var(--accent)}
+.rtime input[type=time]{flex:none}
 .sechead{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:26px 0 10px}
 .sechead .linkbtn{min-height:40px;padding:0}
 .badge{display:inline-block;min-width:26px;text-align:center;background:var(--tint);color:var(--pond);border-radius:999px;padding:1px 8px;font-size:.9rem;margin-left:4px}
@@ -352,7 +355,7 @@ button,.btn{min-height:48px}
           </div>
         </div>
         <div class="rrow rtime">
-          <span class="rdot clock" aria-hidden="true"></span><label class="rlab" for="start">Abfahrt</label><input type="time" id="start" value="07:30">
+          <span class="rdot clock" aria-hidden="true"></span><label class="rlab" for="start">Abfahrt</label><input type="date" id="startday" aria-label="Tag der Abfahrt"><input type="time" id="start" value="07:30">
         </div>
       </div>
 
@@ -595,7 +598,7 @@ async function deleteKunde(id){
 }
 async function saveTour(){
   saveLocal();
-  try{ await queued("tour", () => api("tour", { method: "PUT", body: JSON.stringify({ ids: tourIds, odoo: tourOdoo }) })); }catch(e){ dbError(e); }
+  try{ await queued("tour", () => api("tour", { method: "PUT", body: JSON.stringify({ ids: tourIds, odoo: tourOdoo, tag: settings.startTag || "" }) })); }catch(e){ dbError(e); }
 }
 function dbError(e){ setStatus("Speichern am Home Assistant fehlgeschlagen – die Änderung ist vorerst nur auf diesem Gerät gespeichert.", true); }
 let serverVer = -1, offlineShown = false, userName = "";
@@ -614,6 +617,7 @@ async function syncState(force){
       kunden = st.kunden || {};
       if(Array.isArray(st.tour)) tourIds = st.tour.filter(id => kunden[id]);
       if(st.tour_odoo && typeof st.tour_odoo === "object") tourOdoo = st.tour_odoo;
+      if(st.tour_tag && st.tour_tag >= isoTag() && st.tour_tag !== settings.startTag){ settings.startTag = st.tour_tag; plan = null; }
       if(st.temp_max != null) tempMax = Number(st.temp_max);
     }
     dbReady = true; offlineShown = false; saveLocal(); renderAll();
@@ -637,7 +641,7 @@ const nowMin = () => { const d = new Date(); return d.getHours()*60 + d.getMinut
 const msToMin = ms => { const d = new Date(ms); return d.getHours()*60 + d.getMinutes() + d.getSeconds()/60; };
 const dur = m => { m = Math.round(m); return Math.floor(m/60) + ":" + String(m%60).padStart(2,"0") + " h"; };
 function nextDepartISO(){
-  const [h,m] = settings.start.split(":").map(Number), d = new Date();
+  const [h,m] = settings.start.split(":").map(Number), d = new Date(tourTag() + "T12:00:00");
   d.setHours(h, m, 0, 0); if(d < new Date()) d.setDate(d.getDate() + 1);
   return d.toISOString().replace(/\.\d+Z$/, "Z");
 }
@@ -690,7 +694,6 @@ function endPt(){
 /* Öffnungszeiten: Liste von [von, bis] in Minuten; 0 = offen ab Mitternacht, 1440 = offen bis Mitternacht */
 /* Öffnungszeiten aus Odoo: je Wochentag ein Text wie „8-12, 15-17“ (Montag = 0). „zu“ = Ruhetag. */
 const TAGE = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"];
-const heuteTag = () => (new Date().getDay() + 6) % 7;
 const istZu = t => /^\s*(zu|geschlossen|ruhetag|x|-+)\s*$/i.test(t || "");
 function parseZeiten(t){
   if(!t || istZu(t)) return null;
@@ -704,7 +707,9 @@ function parseZeiten(t){
 const isoTag = (d = new Date()) => d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
 // Odoo liefert die Öffnungszeit des Liefertags fertig am Auftrag (ozTag für ozDatum); sonst die Wochentagsfelder des Kontakts
 // Maßgeblich ist der Liefertag der geladenen Tour (auch wenn am Vorabend geplant wird), sonst heute.
-const tourTag = () => settings.odooTag && settings.odooTag >= isoTag() ? settings.odooTag : isoTag();   // ein vergangener Liefertag gilt nicht mehr
+const tourTag = () => settings.startTag && settings.startTag >= isoTag() ? settings.startTag : isoTag();   // Tag der Abfahrt; ein vergangener Tag gilt nicht mehr
+const tagKurz = t => { const d = new Date(t + "T12:00:00"); return ["So", "Mo", "Di", "Mi", "Do", "Fr", "Sa"][d.getDay()] + " " + d.getDate() + "." + (d.getMonth() + 1) + "."; };
+const heuteTag = () => (new Date(tourTag() + "T12:00:00").getDay() + 6) % 7;
 const immerOffen = t => /immer offen|durchgehend|rund um die uhr|24\s*h|\bSB\b/i.test(t || "");
 const odooTag = k => !k ? "" : (k.ozDatum === tourTag() || k.ozDatum === isoTag()) ? (k.ozTag || "") : Array.isArray(k.wochen) ? (k.wochen[heuteTag()] || "") : "";
 const heuteZu = k => istZu(odooTag(k));
@@ -1964,7 +1969,7 @@ async function odooImport(){
   const tagTxt = tag === isoTag() ? "heute" : "den " + tag.split("-").reverse().join(".");
   if(!L.length){ setStatus("In Odoo gibt es für " + tagTxt + " keine bestätigten Aufträge" + (filter ? " mit den gewählten Routen" : "") + ". Angebote (noch nicht bestätigt) werden nicht geladen."); return; }
   L.forEach(l => { if(!l.picking_id && l.sale_id) l.picking_id = "S" + l.sale_id; });   // Auftrag ohne Lieferschein
-  settings.odooTag = tag; saveLocal();
+  settings.startTag = tag; saveLocal();
   const replace = !tourIds.length || await askConfirm(L.length + " Lieferungen in Odoo gefunden. Die Tour hat schon Stopps – was tun?", "Tour ersetzen", "Hinzufügen");
   const map = replace ? {} : { ...tourOdoo }, ids = replace ? [] : tourIds.slice();
   let neu = 0; const abholOhneAdresse = [], ruhetag = [], unlesbar = [];
@@ -2500,11 +2505,13 @@ function nowStart(){   // aktuelle Uhrzeit, auf 5 Minuten aufgerundet
   const d = new Date(), m = Math.ceil((d.getHours()*60 + d.getMinutes() + 1) / 5) * 5;
   return fmt(Math.min(m, 1435));
 }
-function refreshStart(){ if(!startManual){ settings.start = nowStart(); $("start").value = settings.start; } }
+function refreshStart(){ if(!startManual && tourTag() === isoTag()){ settings.start = nowStart(); $("start").value = settings.start; } renderStartDay(); }
+function renderStartDay(){ const el = $("startday"); el.min = isoTag(); if(el.value !== tourTag()) el.value = tourTag(); el.classList.toggle("future", tourTag() !== isoTag()); }
 function bindSettings(){
   settings.start = nowStart();
   $("start").value = settings.start; $("stopmin").value = settings.stopMin; $("speed").value = settings.speed; $("uselearn").checked = settings.useLearn;
   $("start").addEventListener("change", () => { startManual = true; });
+  $("startday").addEventListener("change", () => { const v = $("startday").value; settings.startTag = v && v >= isoTag() ? v : isoTag(); plan = null; saveTour(); renderAll(); });
   const upd = () => {
     settings.start = $("start").value || nowStart(); settings.stopMin = Number($("stopmin").value) || 0;
     settings.speed = Number($("speed").value) || 60; settings.useLearn = $("uselearn").checked;
@@ -2658,7 +2665,7 @@ function renderResult(){
     const st = toMin(settings.start), pp = plannedPause();
     const k = pp.min > 0 && order.length ? pauseIndex(st, startPt(), order, sm) : -1;
     const e = etas(st, startPt(), order, sm, k, pp.min);
-    $("rtitle").textContent = "Optimierte Route";
+    $("rtitle").textContent = "Optimierte Route" + (tourTag() !== isoTag() ? " für " + tagKurz(tourTag()) : "");
     $("durv").textContent = dur(e.back - st); $("backv").textContent = fmt(e.back);
     stopItem(ul, "S", startPt().label, "", "", fmt(st), "Abfahrt");
     order.forEach((s,i) => {
@@ -3229,7 +3236,7 @@ function renderKunden(){
 function renderAll(){
   $("planner").hidden = !!trip;
   if(!trip){ $("tripadd").hidden = true; $("tstatus").textContent = ""; }
-  renderStart(); renderRescue(); renderSugg(); renderTourList(); renderResult(); renderLearn(); renderKunden();
+  renderStart(); renderStartDay(); renderRescue(); renderSugg(); renderTourList(); renderResult(); renderLearn(); renderKunden();
   if(editing && !$("kedit").firstChild) renderEdit();
   if(!editing) $("kedit").innerHTML = "";
 }

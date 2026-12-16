@@ -42,6 +42,15 @@ def load_state():
             os.replace(DB_FILE, DB_FILE + ".defekt-" + str(int(time.time())))
 
 
+def tour_of(user):
+    """Jeder Benutzer hat seine eigene Tour. Wer noch keine hat, startet mit der bisherigen gemeinsamen Tour."""
+    key = (user or "standard").strip().lower()
+    alle = state.setdefault("touren", {})
+    if key not in alle:
+        alle[key] = {"ids": list(state.get("tour") or []), "odoo": dict(state.get("tour_odoo") or {}), "tag": ""}
+    return alle[key]
+
+
 def save_state():
     tmp = DB_FILE + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
@@ -468,12 +477,13 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"version": state["version"]})
         elif path == "/api/state":
             with lock:
-                self._json({"version": state["version"], "kunden": state["kunden"], "tour": state["tour"],
-                            "tour_odoo": state.get("tour_odoo") or {}, "user": self.user, "public": self.public,
+                t = tour_of(self.user)
+                self._json({"version": state["version"], "kunden": state["kunden"], "tour": t["ids"],
+                            "tour_odoo": t.get("odoo") or {}, "tour_tag": t.get("tag") or "", "user": self.user, "public": self.public,
                             "temp_max": options().get("kuehlbox_max_grad", 4)})
         elif path == "/api/export":
             with lock:
-                self._json({"kunden": state["kunden"], "tour": state["tour"], "exportiert": time.strftime("%Y-%m-%d %H:%M")})
+                self._json({"kunden": state["kunden"], "tour": tour_of(self.user)["ids"], "exportiert": time.strftime("%Y-%m-%d %H:%M")})
         elif path == "/api/geocode":
             q = (qs.get("q") or [""])[0].strip()
             if not q:
@@ -542,9 +552,12 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(ids, list) or not all(isinstance(i, str) for i in ids):
                 return self._json({"error": "ungültig"}, 400)
             with lock:
-                state["tour"] = ids
+                t = tour_of(self.user)
+                t["ids"] = ids
                 if isinstance(body.get("odoo"), dict):
-                    state["tour_odoo"] = body["odoo"]
+                    t["odoo"] = body["odoo"]
+                if isinstance(body.get("tag"), str) and re.fullmatch(r"(\d{4}-\d{2}-\d{2})?", body["tag"]):
+                    t["tag"] = body["tag"]
                 state["version"] += 1
                 save_state()
                 return self._json({"version": state["version"]})
@@ -560,6 +573,9 @@ class Handler(BaseHTTPRequestHandler):
             with lock:
                 state["kunden"].pop(kid, None)
                 state["tour"] = [i for i in state["tour"] if i != kid]
+                for t in (state.get("touren") or {}).values():
+                    t["ids"] = [i for i in t.get("ids") or [] if i != kid]
+                    (t.get("odoo") or {}).pop(kid, None)
                 state["version"] += 1
                 save_state()
                 return self._json({"version": state["version"]})
