@@ -236,6 +236,8 @@ button,.btn{overflow-wrap:normal}
 :root[data-theme="dark"]{ --bg:#0F1D1A; --shadow:0 0 0 1px var(--line); --tint:rgba(95,179,158,.12) }
 main{padding:14px 16px 56px}
 .top{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.top h1{flex:1}
+.zlink{display:inline-flex;align-items:center;min-height:48px;padding:0 16px;border-radius:14px;background:var(--pond);color:#fff;font-weight:700;text-decoration:none}
 h1{font-size:1.5rem;margin:0;letter-spacing:-.015em}
 h2{font-size:1.15rem;margin:0;letter-spacing:-.01em}
 h3{font-size:.85rem;font-weight:700;color:var(--muted);margin:22px 0 10px}
@@ -313,6 +315,7 @@ button,.btn{min-height:48px}
 <main>
   <header class="top">
     <h1>Lieferroute</h1>
+    <a id="zlink" class="zlink" href="zentrale" hidden>Zentrale</a>
     <button id="setbtn" class="iconbtn" aria-label="Einstellungen">
       <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2.2"/><circle cx="8" cy="17" r="2.2"/></svg>
     </button>
@@ -375,6 +378,7 @@ button,.btn{min-height:48px}
           <button class="secondary" id="upbtn">Liste hochladen</button>
           <button class="secondary" id="txtbtn" aria-expanded="false" aria-controls="txtbox">Text einfügen</button>
         </div>
+        <button class="linkbtn" id="nimmbtn" style="margin-top:10px">Kunde von anderem Fahrer übernehmen</button>
         <input type="file" id="upfile" accept=".xlsx,.xls,.csv,.txt" hidden>
         <p class="hint">Liste als Excel, CSV oder Text. Bekannte Kunden werden erkannt, neue angelegt.</p>
         <div id="txtbox" hidden>
@@ -601,13 +605,13 @@ async function saveTour(){
   try{ await queued("tour", () => api("tour", { method: "PUT", body: JSON.stringify({ ids: tourIds, odoo: tourOdoo, tag: settings.startTag || "" }) })); }catch(e){ dbError(e); }
 }
 function dbError(e){ setStatus("Speichern am Home Assistant fehlgeschlagen – die Änderung ist vorerst nur auf diesem Gerät gespeichert.", true); }
-let serverVer = -1, offlineShown = false, userName = "";
+let serverVer = -1, offlineShown = false, userName = "", istZentrale = false, befehle = [];
 async function syncState(force){
   try{
     const v = await api("version");
     if(!force && v.version === serverVer) return;
     const st = await api("state");
-    serverVer = st.version; userName = st.user || "";
+    serverVer = st.version; userName = st.user || ""; istZentrale = !!st.zentrale; befehle = st.befehle || [];
     renderFoot(st.public);
     if(!dbReady && !Object.keys(st.kunden || {}).length && Object.keys(kunden).length){
       // Server leer, Gerät hat Kunden: hochladen
@@ -621,6 +625,8 @@ async function syncState(force){
       if(st.temp_max != null) tempMax = Number(st.temp_max);
     }
     dbReady = true; offlineShown = false; saveLocal(); renderAll();
+    $("zlink").hidden = !istZentrale;
+    befehlPruefen();
   }catch(e){
     if(!dbReady){ dbReady = true; renderAll(); }
     if(!offlineShown){ offlineShown = true; setStatus("Home Assistant gerade nicht erreichbar – es wird die Kopie auf diesem Gerät verwendet.", true); }
@@ -773,7 +779,16 @@ function pauseIndex(st, from, seq, sm){
 }
 
 /* ================= Optimierung ================= */
+// Stopps mit „last“ (ans Ende gerückt) bleiben am Schluss; davor und danach wird jeweils für sich optimiert.
 function optimize(pts, from, startMin){
+  const L = pts.filter(p => p.last);
+  if(!L.length || L.length === pts.length) return optimizeCore(pts, from, startMin);
+  const A = optimizeCore(pts.filter(p => !p.last), from, startMin);
+  let t = startMin;
+  try{ const e = etas(startMin ?? toMin(settings.start), from || startPt(), A, Number(settings.stopMin) || 0); t = e.list[e.list.length - 1].dep; }catch(e){}
+  return A.concat(optimizeCore(L, A[A.length - 1], t));
+}
+function optimizeCore(pts, from, startMin){
   from = from || startPt();
   fitCache = null;
   const n = pts.length; if(!n) return [];
@@ -1069,8 +1084,8 @@ function stopFor(id){
   return { id, text: k.adresse, name: k.name, lat: k.lat, lon: k.lon,
     windows: at != null ? fixWin(at) : tx === "ausnahme" ? null : windowsOf(k), eis: !!k.eis, fixAt: at ?? undefined,
     stopMin: k.stopp && k.stopp.n >= 2 ? k.stopp.min : null,
-    odoo: odooOf(id),
-    note: (at != null ? "⏱ Termin " + fmt(at) + " · " : fx && fx.first ? "⏩ als Erstes · " : "") + odooNote(id) + stopNote(k) };
+    odoo: odooOf(id), ...(fx && fx.last ? { last: true } : {}),
+    note: (at != null ? "⏱ Termin " + fmt(at) + " · " : fx && fx.first ? "⏩ als Erstes · " : fx && fx.last ? "⏭ am Schluss · " : "") + odooNote(id) + stopNote(k) };
 }
 function tourStops(){ return tourIds.filter(id => kunden[id]).map(stopFor); }
 const titleOf = s => s.name || s.text;
@@ -1122,6 +1137,7 @@ function renderSugg(){
 $("tsearch").addEventListener("input", renderSugg);
 let addOpen = null;   // null = automatisch: offen, solange die Tour leer ist
 $("addbtn").onclick = () => { addOpen = $("addpanel").hidden; renderTourList(); if(addOpen) $("tsearch").focus(); };
+$("nimmbtn").onclick = () => kundeUebernehmen();
 $("txtbtn").onclick = () => { const o = $("txtbox").hidden; $("txtbox").hidden = !o; $("txtbtn").setAttribute("aria-expanded", String(o)); if(o) $("inp").focus(); };
 $("setbtn").onclick = () => { renderLearn(); $("setsheet").hidden = false; };
 $("setclose").onclick = () => { $("setsheet").hidden = true; };
@@ -1156,7 +1172,7 @@ function renderTourList(){
     if(sicherText(k)){ const x = document.createElement("small"); x.textContent = sicherText(k); if(k.sicher === "niedrig") x.className = "low"; t.appendChild(x); }
     const chip = (txt, lab, on, fn) => { const c = document.createElement("button"); c.className = "chip" + (on ? " on" : ""); c.textContent = txt; c.setAttribute("aria-label", lab); c.onclick = fn; return c; };
     const fx = planFix()[s.id];
-    const tm = chip(fx && fx.at != null ? "um " + fmt(fx.at) : fx && fx.first ? "als Erstes" : "Uhrzeit", "Als Erstes oder zu fester Uhrzeit", !!fx, () => stopActionsPlan(s.id));
+    const tm = chip(fx && fx.at != null ? "um " + fmt(fx.at) : fx && fx.first ? "als Erstes" : fx && fx.last ? "am Schluss" : "Reihenfolge", "Als Erstes, am Schluss oder zu fester Uhrzeit", !!fx, () => stopActionsPlan(s.id));
     const ice = chip("Auf Eis", "Lieferung auf Eis", !!k.eis, async () => { await saveKunde(s.id, { ...kunden[s.id], eis: !kunden[s.id].eis }); plan = null; renderAll(); });
     const ed = chip("Bearbeiten", "Bearbeiten", false, () => { setView("K"); openEdit(s.id, null, false, "T"); });
     const b = document.createElement("button"); b.className = "del"; b.setAttribute("aria-label","Aus Tour nehmen"); b.textContent = "×";
@@ -1258,6 +1274,108 @@ function locateQuick(){
     if(!navigator.geolocation) return rej(new Error("geo"));
     navigator.geolocation.getCurrentPosition(p => res(p.coords), rej, { enableHighAccuracy: true, timeout: 5000, maximumAge: 120000 });
   }), 6000);
+}
+/* ===== Ans Ende rücken, Änderungen von der Zentrale, Kunde übernehmen ===== */
+function offeneStopps(){ return !trip ? [] : trip.order.filter((x, i) => i > trip.pos || (i === trip.pos && trip.phase === "drive")); }
+async function ansEnde(ids){
+  if(trip){
+    const hit = offeneStopps().filter(x => ids.includes(x.id));
+    if(!hit.length) return false;
+    hit.forEach(x => { x.last = true; if((trip.fix || {}).nextId === x.id) trip.fix.nextId = null; });
+    saveLocal(); tsetStatus("Route wird neu geplant …");
+    try{
+      const r = await reoptRest(rest => rest);
+      const e = etas(r.t0, r.from, r.order, Number(settings.stopMin) || 0);
+      const spaet = r.order.map((x, i) => ({ x, l: e.list[i] })).filter(o => o.x.last && o.l.late > 0.5).map(o => titleOf(o.x) + " (Ankunft ca. " + fmt(o.l.arr) + ")");
+      tsetStatus(hit.map(titleOf).join(", ") + (hit.length === 1 ? " ist" : " sind") + " ans Ende gerückt. Zurück ca. " + fmt(e.back) + "." +
+        (spaet.length ? " ⚠ Nach den Öffnungszeiten: " + spaet.join(", ") + "." : "") + r.note, !!spaet.length);
+    }catch(e){ tsetStatus("Neuplanung fehlgeschlagen: " + ((e && (e.code || e.message)) || e), true); }
+    return true;
+  }
+  const hit = ids.filter(id => tourIds.includes(id)); if(!hit.length) return false;
+  hit.forEach(id => { planFix()[id] = { last: true }; }); plan = null; saveLocal(); renderAll();
+  setStatus(hit.map(id => kunden[id].name || kunden[id].adresse).join(", ") + ": am Schluss der Tour. Bitte „Route berechnen“.");
+  return true;
+}
+async function ausTourNehmen(ids){
+  let n = 0;
+  if(trip){
+    for(const id of ids){
+      const idx = trip.order.findIndex((x, i) => x.id === id && (i > trip.pos || (i === trip.pos && trip.phase === "drive")));
+      if(idx >= 0){ await removeDuringTrip(idx); n++; }
+    }
+  }else{
+    n = ids.filter(id => tourIds.includes(id)).length;
+    tourIds = tourIds.filter(id => !ids.includes(id)); plan = null;
+  }
+  if(n){ ids.forEach(id => { delete tourOdoo[id]; }); await saveTour(); renderAll(); }
+  return n > 0;
+}
+async function inTourNehmen(ids, odoo){
+  let n = 0;
+  for(const id of ids){
+    if(!kunden[id]) continue;
+    if(odoo && odoo[id]) tourOdoo[id] = odoo[id];
+    if(trip){ if(!trip.order.some(x => x.id === id)){ await addDuringTrip(id); n++; } }
+    else if(!tourIds.includes(id)){ tourIds.push(id); plan = null; n++; }
+  }
+  await saveTour(); renderAll();
+  return n > 0;
+}
+let befehlBusy = false;
+async function befehlPruefen(){
+  if(befehlBusy || !befehle.length || addBusy || removeBusy) return;
+  if(!$("modal").hidden || !$("sheet").hidden || document.querySelector(".modal .mbox.wide")) return;   // gerade ein anderer Dialog offen: beim nächsten Abgleich wieder
+  befehlBusy = true;
+  try{
+    const b = befehle[0], liste = "\n• " + b.namen.join("\n• ");
+    const kopf = b.zentrale ? "Änderung von der Fischgärtnerei-Zentrale" : "Anfrage von " + (b.von || "einem anderen Fahrer");
+    const was = b.art === "ende" ? "Diese Stopps ans Ende deiner Tour rücken:" + liste
+      : b.art === "hinzu" ? "Diese Kunden zusätzlich in deine Tour nehmen:" + liste
+      : b.zentrale ? "Diese Stopps aus deiner Tour nehmen" + (b.folge && b.folge.an ? " – " + b.folge.an + " übernimmt sie" : "") + ":" + liste
+      : (b.von || "Ein anderer Fahrer") + " übernimmt diese Kunden aus deiner Tour:" + liste;
+    let ok = true;
+    if(!b.auto) ok = await askConfirm(kopf + "\n\n" + was, "Übernehmen", "Ablehnen");
+    if(ok == null) return;                       // Dialog wurde verdrängt, nicht beantwortet: später noch einmal fragen
+    let grund = "";
+    if(ok){
+      let done = false;
+      try{ done = b.art === "ende" ? await ansEnde(b.ids) : b.art === "hinzu" ? await inTourNehmen(b.ids, b.odoo) : await ausTourNehmen(b.ids); }
+      catch(e){ grund = String((e && e.message) || e); }
+      if(!done){ ok = false; grund = grund || "nicht mehr möglich (schon erledigt oder nicht in der Tour)"; (trip ? tsetStatus : setStatus)(kopf + ": " + grund + ".", true); }
+      else if(b.auto) (trip ? tsetStatus : setStatus)("Übernommen von " + (b.von || "anderem Fahrer") + ": " + b.namen.join(", ") + ".");
+    }
+    befehle = befehle.filter(x => x.id !== b.id);
+    try{ await api("befehl/antwort", { method: "PUT", body: JSON.stringify({ id: b.id, ok, grund }) }); }catch(e){}
+    if(befehle.length) setTimeout(befehlPruefen, 400);
+  }finally{ befehlBusy = false; }
+}
+function pickListe(title, items, okText){
+  return new Promise(res => {
+    const m = modalBox(title), sel = new Set();
+    if(!items.length){ const p = document.createElement("p"); p.className = "hint"; p.textContent = "Keine offenen Stopps."; m.bx.appendChild(p); }
+    items.forEach(it => {
+      const l = document.createElement("label"); l.className = "check"; const c = document.createElement("input"); c.type = "checkbox";
+      c.onchange = () => { c.checked ? sel.add(it.id) : sel.delete(it.id); };
+      l.append(c, " " + it.label); m.bx.appendChild(l);
+    });
+    const row = document.createElement("div"); row.className = "btnrow";
+    const no = document.createElement("button"); no.className = "secondary"; no.textContent = "Abbrechen"; no.onclick = () => { m.close(); res(null); };
+    const ok = document.createElement("button"); ok.className = "primary"; ok.textContent = okText || "Übernehmen"; ok.onclick = () => { m.close(); res([...sel]); };
+    row.append(no, ok); m.bx.appendChild(row);
+  });
+}
+async function kundeUebernehmen(){
+  const say = trip ? tsetStatus : setStatus;
+  let T; try{ T = (await api("touren")).touren || []; }catch(e){ say("Touren der anderen Fahrer gerade nicht abrufbar.", true); return; }
+  const andere = T.filter(t => !t.ich).map(t => ({ user: t.user, stops: t.fahrt ? t.fahrt.stops.filter(x => x.st === "open" && x.id).map(x => ({ id: x.id, label: x.t })) : t.stops.map(x => ({ id: x.id, label: x.name })) })).filter(t => t.stops.length);
+  if(!andere.length){ say("Kein anderer Fahrer hat gerade offene Stopps."); return; }
+  const wer = andere.length === 1 ? andere[0].user : await choose("Von wem übernimmst du?", andere.map(t => ({ key: t.user, label: t.user + " (" + t.stops.length + " offen)" })));
+  if(!wer) return;
+  const ids = await pickListe("Welche Kunden übernimmst du von " + wer + "?", andere.find(t => t.user === wer).stops, "Übernehmen");
+  if(!ids || !ids.length) return;
+  try{ await api("befehl", { method: "PUT", body: JSON.stringify({ art: "uebernehmen", an: wer, ids }) }); say("Anfrage an " + wer + " gesendet. Die Kunden kommen in deine Tour, sobald " + wer + " bestätigt."); }
+  catch(e){ say("Anfrage konnte nicht gesendet werden.", true); }
 }
 let addBusy = false;
 async function addDuringTrip(id){
@@ -1795,9 +1913,11 @@ async function stopActionsTrip(i){
     { key: "next", label: isNext ? "✓ Wird als Nächstes angefahren" : "Als Nächstes anfahren", cls: "primary" },
     { key: "at", label: s.fixAt != null ? "Termin ändern (jetzt " + fmt(s.fixAt) + ")" : "Zu einer bestimmten Uhrzeit erreichen" },
   ];
-  if(s.fixAt != null || isNext) opts.push({ key: "clear", label: "Vorgabe aufheben" });
+  opts.push({ key: "last", label: s.last ? "✓ Bleibt am Ende der Tour" : "Ans Ende der Tour rücken" });
+  if(s.fixAt != null || isNext || s.last) opts.push({ key: "clear", label: "Vorgabe aufheben" });
   opts.push({ key: "del", label: "Ziel entfernen", cls: "danger" });
   const a = await choose(titleOf(s), opts);
+  if(a === "last") return ansEnde([s.id]);
   if(a === "del") return removeDuringTrip(i);
   if(a === "next") return fixDuringTrip(s, { next: true });
   if(a === "clear") return fixDuringTrip(s, { clear: true });
@@ -1812,7 +1932,7 @@ async function fixDuringTrip(s, o){
   if(fixBusy || !trip) return; fixBusy = true;
   try{
     trip.fix = trip.fix || {};
-    if(o.clear){ applyFixToStop(s, null); if(trip.fix.nextId === s.id) trip.fix.nextId = null; }
+    if(o.clear){ applyFixToStop(s, null); delete s.last; if(trip.fix.nextId === s.id) trip.fix.nextId = null; }
     if(o.next){ trip.fix.nextId = s.id; }
     if(o.at != null){ applyFixToStop(s, o.at); if(trip.fix.nextId === s.id) trip.fix.nextId = null; }
     saveLocal();
@@ -1835,11 +1955,13 @@ async function stopActionsPlan(id){
   const opts = [
     { key: "first", label: f.first ? "✓ Wird als Erstes angefahren" : "Als Erstes anfahren", cls: "primary" },
     { key: "at", label: f.at != null ? "Termin ändern (jetzt " + fmt(f.at) + ")" : "Zu einer bestimmten Uhrzeit erreichen" },
+    { key: "last", label: f.last ? "✓ Wird am Schluss angefahren" : "Am Schluss anfahren (ans Ende der Tour)" },
   ];
-  if(f.first || f.at != null) opts.push({ key: "clear", label: "Vorgabe aufheben" });
+  if(f.first || f.at != null || f.last) opts.push({ key: "clear", label: "Vorgabe aufheben" });
   const a = await choose(name, opts);
   if(!a) return;
   const pf = planFix();
+  if(a === "last") pf[id] = { last: true };
   if(a === "first"){ Object.keys(pf).forEach(x => { if(pf[x].first) delete pf[x].first; if(!Object.keys(pf[x]).length) delete pf[x]; }); pf[id] = { first: true }; }
   if(a === "clear") delete pf[id];
   if(a === "at"){
@@ -2147,7 +2269,7 @@ function liveState(){
     const st = lg ? (lg.skipped ? "skip" : "done") : (i === trip.pos && trip.phase === "stop" ? "now" : "open");
     let eta = null; if(f && !lg && i >= f.offset){ const x = f.e.list[i - f.offset]; if(x) eta = Math.round(x.arr); }
     if(st === "now") eta = Math.round(msToMin(trip.arriveAt));
-    return { t: titleOf(s), lat: s.lat, lon: s.lon, eta, st, at: lg && lg.depart ? Math.round(msToMin(lg.depart)) : null, tc: lg && lg.tc != null ? lg.tc : null };
+    return { id: s.id, t: titleOf(s), lat: s.lat, lon: s.lon, eta, st, at: lg && lg.depart ? Math.round(msToMin(lg.depart)) : null, tc: lg && lg.tc != null ? lg.tc : null };
   });
   return { fahrzeug: fzName(), lat: gpsFresh() ? gps.lat : null, lon: gpsFresh() ? gps.lon : null, acc: gpsFresh() ? Math.round(gps.acc) : null,
     phase: trip.phase, pos: trip.pos, startedAt: trip.startedAt, stops, back: f ? Math.round(f.e.back) : null,
@@ -2835,6 +2957,8 @@ function renderTripBox(){
   more.onclick = async () => {
     const opts = [{ key: "add", label: "Kunde zur Fahrt hinzufügen" }];
     if(trip.phase === "drive" && dest) opts.push({ key: "skip", label: "Diesen Stopp überspringen" });
+    opts.push({ key: "ende", label: "Stopps ans Ende der Tour rücken" });
+    opts.push({ key: "nimm", label: "Kunde von anderem Fahrer übernehmen" });
     opts.push({ key: "chk", label: "Route neu prüfen" });
     Object.entries(PTYPES).forEach(([k, lab]) => opts.push({ key: "p:" + k, label: "Pause: " + lab }));
     opts.push({ key: "ab", label: "Fahrt abbrechen", cls: "danger" });
@@ -2842,6 +2966,8 @@ function renderTripBox(){
     if(!c || !trip) return;
     if(c === "add"){ $("tripadd").hidden = false; $("asearch").value = ""; $("asugg").innerHTML = ""; $("tripadd").scrollIntoView({ behavior: "smooth", block: "center" }); $("asearch").focus(); }
     else if(c === "skip") skip();
+    else if(c === "ende"){ const offen = offeneStopps().filter(x => !x.last); const ids = await pickListe("Welche Stopps sollen ans Ende der Tour?", offen.map(x => ({ id: x.id, label: titleOf(x) })), "Ans Ende rücken"); if(ids && ids.length) ansEnde(ids); }
+    else if(c === "nimm") kundeUebernehmen();
     else if(c === "chk"){ if(tickBusy) return; tickBusy = true; try{ trip.lastCheck = Date.now(); await checkOptimization(true); }catch(e){ tsetStatus("Prüfung fehlgeschlagen.", true); } finally{ tickBusy = false; } }
     else if(c.startsWith("p:")) startPause(c.slice(2));
     else if(c === "ab"){ if(await askConfirm("Fahrt abbrechen? Bisher Gelerntes bleibt gespeichert.", "Fahrt abbrechen", "Weiterfahren")){ stopGps(); releaseWake(); trip = null; markTripEnded(); liveEnd(); saveLocal(); renderAll(); } }

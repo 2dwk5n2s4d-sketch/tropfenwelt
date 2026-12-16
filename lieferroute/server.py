@@ -42,6 +42,35 @@ def load_state():
             os.replace(DB_FILE, DB_FILE + ".defekt-" + str(int(time.time())))
 
 
+def is_zentrale(user):
+    """Zentrale = Benutzer mit Haken „zentrale“ in der Konfiguration: sieht alle Touren und darf sie ändern."""
+    u = (user or "").strip().lower()
+    return any((x.get("name") or "").strip().lower() == u and x.get("zentrale") for x in options().get("benutzer") or []) if u else False
+
+
+def ukey(user):
+    return (user or "standard").strip().lower()
+
+
+def befehl_neu(an, von, zentrale, art, ids, odoo=None, folge=None, auto=False):
+    """Änderungswunsch an die Tour eines Benutzers. Er gilt erst, wenn dessen App ihn bestätigt (außer auto)."""
+    ids = [i for i in ids if i in state["kunden"]]
+    if not ids:
+        return None
+    b = {"id": secrets.token_hex(6), "an": an, "von": von, "zentrale": bool(zentrale), "art": art, "ids": ids,
+         "namen": [state["kunden"][i].get("name") or state["kunden"][i].get("adresse") or i for i in ids],
+         "odoo": odoo or {}, "folge": folge, "auto": bool(auto), "zeit": int(time.time())}
+    state.setdefault("befehle", {}).setdefault(ukey(an), []).append(b)
+    return b
+
+
+def befehl_log(b, status, grund=""):
+    log = state.setdefault("befehl_log", [])
+    log.append({"zeit": int(time.time()), "an": b["an"], "von": b["von"], "art": b["art"], "namen": b["namen"],
+                "folge": (b.get("folge") or {}).get("an") or "", "status": status, "grund": str(grund)[:120]})
+    del log[:-40]
+
+
 def tour_of(user):
     """Jeder Benutzer hat seine eigene Tour. Wer noch keine hat, startet mit der bisherigen gemeinsamen Tour."""
     key = (user or "standard").strip().lower()
@@ -422,6 +451,25 @@ class Handler(BaseHTTPRequestHandler):
                 self._json({"error": "ungültig"}, 400)
         elif path in ("/zentrale", "/zentrale.html"):
             self._file("zentrale.html", "text/html; charset=utf-8")
+        elif path == "/api/touren":
+            # Alle Touren: für die Zentrale und für „Kunde von anderem Fahrer übernehmen“
+            now = time.time()
+            with lock:
+                namen = {ukey(u.get("name")): (u.get("name") or "").strip() for u in options().get("benutzer") or [] if (u.get("name") or "").strip()}
+                for k in (state.get("touren") or {}):
+                    namen.setdefault(k, k)
+                namen.setdefault(ukey(self.user), self.user or "standard")
+                out = []
+                for k, name in sorted(namen.items()):
+                    t = (state.get("touren") or {}).get(k) or {"ids": [], "odoo": {}, "tag": ""}
+                    lv = next((v for v in live.values() if ukey(v.get("fahrer")) == k and now - v.get("_server", 0) < 900), None)
+                    stops = [{"id": i, "name": state["kunden"][i].get("name") or state["kunden"][i].get("adresse") or i,
+                              "adresse": state["kunden"][i].get("adresse") or ""} for i in t.get("ids") or [] if i in state["kunden"]]
+                    out.append({"user": name, "ich": k == ukey(self.user), "zentrale": is_zentrale(name), "tag": t.get("tag") or "", "stops": stops,
+                                "fahrt": ({"fahrzeug": lv.get("fahrzeug"), "pos": lv.get("pos"), "phase": lv.get("phase"),
+                                           "stops": [{"id": x.get("id"), "t": x.get("t"), "st": x.get("st"), "eta": x.get("eta")} for x in lv.get("stops") or []]} if lv else None),
+                                "offen": [{"id": b["id"], "art": b["art"], "namen": b["namen"], "von": b["von"], "zeit": b["zeit"]} for b in (state.get("befehle") or {}).get(k) or []]})
+                self._json({"touren": out, "zentrale": is_zentrale(self.user), "log": list(reversed(state.get("befehl_log") or []))[:15], "jetzt": now})
         elif path == "/api/zentrale":
             now = time.time()
             with lock:
@@ -480,6 +528,7 @@ class Handler(BaseHTTPRequestHandler):
                 t = tour_of(self.user)
                 self._json({"version": state["version"], "kunden": state["kunden"], "tour": t["ids"],
                             "tour_odoo": t.get("odoo") or {}, "tour_tag": t.get("tag") or "", "user": self.user, "public": self.public,
+                            "zentrale": is_zentrale(self.user), "befehle": (state.get("befehle") or {}).get(ukey(self.user)) or [],
                             "temp_max": options().get("kuehlbox_max_grad", 4)})
         elif path == "/api/export":
             with lock:
@@ -547,6 +596,48 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     live[name] = body
             return self._json({"ok": True, "kuehlbox": temp_for(name)})
+        if path == "/api/befehl" and isinstance(body, dict):
+            art, an = str(body.get("art") or ""), str(body.get("an") or "").strip()
+            ids = [i for i in body.get("ids") or [] if isinstance(i, str)][:40]
+            zen = is_zentrale(self.user)
+            if not an or not ids or art not in ("ende", "entfernen", "hinzu", "geben", "uebernehmen"):
+                return self._json({"error": "ungültig"}, 400)
+            if not zen and art != "uebernehmen":
+                return self._json({"error": "verboten", "message": "Nur die Zentrale darf fremde Touren ändern."}, 403)
+            with lock:
+                quelle = (state.get("touren") or {}).get(ukey(an)) or {}
+                odoo = {i: quelle.get("odoo", {}).get(i) for i in ids if quelle.get("odoo", {}).get(i)}
+                if art == "geben":
+                    an2 = str(body.get("an2") or "").strip()
+                    if not an2 or ukey(an2) == ukey(an):
+                        return self._json({"error": "ungültig"}, 400)
+                    b = befehl_neu(an, self.user, True, "entfernen", ids, odoo, {"an": an2, "zentrale": True, "auto": False})
+                elif art == "uebernehmen":
+                    if ukey(an) == ukey(self.user):
+                        return self._json({"error": "ungültig"}, 400)
+                    b = befehl_neu(an, self.user, False, "entfernen", ids, odoo, {"an": self.user or "standard", "zentrale": False, "auto": True})
+                else:
+                    b = befehl_neu(an, self.user, True, art, ids, body.get("odoo") if isinstance(body.get("odoo"), dict) else {})
+                if not b:
+                    return self._json({"error": "ungültig", "message": "Kunde nicht gefunden."}, 400)
+                state["version"] += 1
+                save_state()
+                return self._json({"ok": True, "id": b["id"]})
+        if path == "/api/befehl/antwort" and isinstance(body, dict):
+            with lock:
+                meine = (state.get("befehle") or {}).get(ukey(self.user)) or []
+                b = next((x for x in meine if x["id"] == body.get("id")), None)
+                if not b:
+                    return self._json({"ok": True, "unbekannt": True})
+                meine.remove(b)
+                ok = bool(body.get("ok"))
+                befehl_log(b, "übernommen" if ok else "abgelehnt", body.get("grund") or "")
+                f = b.get("folge")
+                if ok and f and f.get("an"):
+                    befehl_neu(f["an"], b["von"], f.get("zentrale"), "hinzu", b["ids"], b.get("odoo") or {}, None, f.get("auto"))
+                state["version"] += 1
+                save_state()
+                return self._json({"ok": True})
         if path == "/api/tour":
             ids = body.get("ids") if isinstance(body, dict) else None
             if not isinstance(ids, list) or not all(isinstance(i, str) for i in ids):

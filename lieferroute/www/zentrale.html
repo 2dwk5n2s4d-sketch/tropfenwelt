@@ -53,11 +53,28 @@ ol li span{float:right;font-variant-numeric:tabular-nums;color:var(--muted)}
 .khot{fill:var(--warn)}
 .kstop{font-size:9px;fill:var(--muted);text-anchor:middle}
 @media (max-width:800px){body{grid-template-columns:1fr;grid-template-rows:auto 45vh 1fr}aside{grid-row:3;border:0}#map{grid-row:2}}
+.tour{background:var(--surface);border-radius:14px;padding:12px 14px;margin-bottom:12px}
+.tour h2{margin:0 0 2px;font-size:1.05rem}
+.tour label.s{display:flex;gap:8px;align-items:flex-start;padding:4px 0;font-size:.9rem;cursor:pointer}
+.tour label.s.done{color:var(--done);text-decoration:line-through;cursor:default}
+.tour label.s input{margin-top:3px;width:18px;height:18px;flex:none}
+.tour label.s span{margin-left:auto;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
+.acts{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+.acts button,.acts select,.acts input{font:inherit;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink);padding:7px 10px;min-height:38px}
+.acts button{background:var(--pond);color:#fff;border-color:var(--pond);cursor:pointer;font-weight:600}
+.acts button.sec{background:var(--bg);color:var(--ink);border-color:var(--line)}
+.acts button:disabled{opacity:.4;cursor:default}
+.acts input{flex:1;min-width:120px}
+.wait{margin-top:8px;font-size:.86rem;background:var(--accent);color:#000;border-radius:10px;padding:6px 10px}
+.sect{font-weight:700;margin:18px 2px 8px}
+.logl{font-size:.84rem;color:var(--muted);margin:3px 2px}
+.logl.no{color:var(--warn)}
+#emsg{font-size:.88rem;margin:6px 2px;color:var(--warn)}
 </style>
 </head>
 <body>
 <header><h1>Zentrale · Lieferroute</h1><span class="sp"></span><small id="upd">wird geladen …</small><a href="./">Zur App</a></header>
-<aside id="list"><div class="empty">Lade …</div></aside>
+<aside><div id="list"><div class="empty">Lade …</div></div><div id="edit"></div></aside>
 <div id="map"><div id="tiles"></div><div id="ov"></div>
   <div class="ctl"><button id="zin" title="Hineinzoomen">+</button><button id="zout" title="Herauszoomen">−</button><button id="fit" title="Alles zeigen">⤢</button></div>
   <div class="attr">© TomTom</div></div>
@@ -151,7 +168,7 @@ function statusText(f){
 function select(name){ sel = sel === name ? null : name; autoFit = true; render(); fit(); }
 function render(){
   const list = $("list"); list.innerHTML = "";
-  if(!data || !data.fahrzeuge.length){ list.innerHTML = '<div class="empty">Gerade ist kein Lieferauto unterwegs.<br><br>Sobald ein Fahrer in der App „Fahrt starten“ drückt, erscheint er hier.</div>'; drawOverlay(); return; }
+  if(!data || !data.fahrzeuge.length){ list.innerHTML = '<div class="empty" style="padding:18px 10px">Gerade ist kein Lieferauto unterwegs. Sobald ein Fahrer „Fahrt starten“ drückt, erscheint er hier und auf der Karte.</div>'; drawOverlay(); return; }
   data.fahrzeuge.forEach((f, i) => {
     const col = COLORS[i % COLORS.length], stops = f.stops || [];
     const c = document.createElement("div"); c.className = "car" + (sel === f.fahrzeug ? " sel" : ""); c.style.setProperty("--c", col);
@@ -212,7 +229,83 @@ async function drawKurve(box, f){
   (f.stops || []).forEach((s, j) => { if(s.st === "done" && s.at != null){ const d = new Date(t0 * 1000); d.setHours(0, 0, 0, 0); const ts = d / 1000 + s.at * 60; if(ts >= t0 && ts <= t1){ const m = document.createElementNS(ns, "text"); m.setAttribute("x", X(ts)); m.setAttribute("y", 10); m.setAttribute("class", "kstop"); m.textContent = j + 1; svg.appendChild(m); } } });
   box.appendChild(svg);
 }
+/* ---------- Touren ändern (nur Zentrale) ---------- */
+let T = null, K = null; const pick = {};
+const ART = { ende: "Ans Ende rücken", entfernen: "Aus der Tour nehmen", hinzu: "Zur Tour hinzufügen" };
+async function put(path, body){ const r = await fetch("api/" + path, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), credentials: "same-origin" }); const j = await r.json().catch(() => ({})); if(!r.ok) throw new Error(j.message || j.error || r.status); return j; }
+async function befehl(body, text){
+  $("emsg") && ($("emsg").textContent = "");
+  try{ await put("befehl", body); Object.keys(pick).forEach(k => delete pick[k]); await loadTouren(); }
+  catch(e){ const m = $("emsg"); if(m) m.textContent = "Nicht gesendet: " + e.message; }
+}
+async function loadTouren(){
+  try{
+    const r = await fetch("api/touren", { credentials: "same-origin", cache: "no-store" }); if(!r.ok) return;
+    T = await r.json();
+    if(T.zentrale && !K){ const s = await (await fetch("api/state", { credentials: "same-origin", cache: "no-store" })).json(); K = s.kunden || {}; }
+    renderEdit();
+  }catch(e){}
+}
+function renderEdit(){
+  const box = $("edit"); if(!box) return;
+  if(document.activeElement && box.contains(document.activeElement) && document.activeElement.tagName === "INPUT" && document.activeElement.type === "text") return;   // gerade am Tippen
+  box.innerHTML = "";
+  if(!T || !T.zentrale) return;
+  const h = document.createElement("div"); h.className = "sect"; h.textContent = "Touren der Fahrer ändern"; box.appendChild(h);
+  const hint = document.createElement("div"); hint.className = "meta"; hint.style.margin = "0 2px 10px";
+  hint.textContent = "Jede Änderung wird dem Fahrer als Frage „Änderung von der Fischgärtnerei-Zentrale“ angezeigt und gilt erst, wenn er sie bestätigt."; box.appendChild(hint);
+  const msg = document.createElement("div"); msg.id = "emsg"; box.appendChild(msg);
+  const fahrer = T.touren.filter(t => !t.zentrale || t.stops.length || t.fahrt);
+  if(!fahrer.length){ const e = document.createElement("div"); e.className = "empty"; e.textContent = "Noch keine Fahrer angelegt."; box.appendChild(e); }
+  fahrer.forEach(t => {
+    const c = document.createElement("div"); c.className = "tour";
+    const stops = t.fahrt ? t.fahrt.stops.map(x => ({ id: x.id, name: x.t, st: x.st, eta: x.eta })) : t.stops.map(x => ({ id: x.id, name: x.name, st: "open", eta: null }));
+    const offen = stops.filter(x => x.st === "open" && x.id);
+    const sel = pick[t.user] = new Set([...(pick[t.user] || [])].filter(id => offen.some(x => x.id === id)));
+    const h2 = document.createElement("h2"); h2.textContent = t.user; c.appendChild(h2);
+    const m = document.createElement("div"); m.className = "meta";
+    m.textContent = (t.fahrt ? "unterwegs" + (t.fahrt.fahrzeug && t.fahrt.fahrzeug !== t.user ? " mit " + t.fahrt.fahrzeug : "") : stops.length ? "Tour geplant, noch nicht gestartet" : "keine Tour") +
+      (t.tag ? " · Liefertag " + t.tag.split("-").reverse().join(".") : "") + (stops.length ? " · " + offen.length + " von " + stops.length + " offen" : "");
+    c.appendChild(m);
+    const acts = document.createElement("div"); acts.className = "acts";
+    const bE = document.createElement("button"), bR = document.createElement("button"), bG = document.createElement("button"), sG = document.createElement("select");
+    const upd = () => { bE.disabled = bR.disabled = !sel.size; bG.disabled = !sel.size || !sG.value; };
+    stops.forEach(x => {
+      const l = document.createElement("label"); l.className = "s" + (x.st === "open" ? "" : " done");
+      if(x.st === "open" && x.id){ const cb = document.createElement("input"); cb.type = "checkbox"; cb.checked = sel.has(x.id); cb.onchange = () => { cb.checked ? sel.add(x.id) : sel.delete(x.id); upd(); }; l.appendChild(cb); }
+      l.append(x.name + (x.st === "now" ? " (gerade dort)" : x.st === "skip" ? " (ausgelassen)" : ""));
+      if(x.eta != null && x.st === "open"){ const sp = document.createElement("span"); sp.textContent = fmt(x.eta); l.appendChild(sp); }
+      c.appendChild(l);
+    });
+    if(offen.length){
+      bE.textContent = "Ans Ende"; bE.onclick = () => befehl({ art: "ende", an: t.user, ids: [...sel] });
+      bR.textContent = "Entfernen"; bR.className = "sec"; bR.onclick = () => befehl({ art: "entfernen", an: t.user, ids: [...sel] });
+      const o0 = document.createElement("option"); o0.value = ""; o0.textContent = "an Fahrer …"; sG.appendChild(o0);
+      T.touren.filter(x => x.user !== t.user && !x.zentrale).forEach(x => { const o = document.createElement("option"); o.value = x.user; o.textContent = x.user; sG.appendChild(o); });
+      sG.onchange = upd; bG.textContent = "Geben"; bG.className = "sec"; bG.onclick = () => befehl({ art: "geben", an: t.user, an2: sG.value, ids: [...sel] });
+      acts.append(bE, bR, sG, bG); c.appendChild(acts); upd();
+    }
+    const add = document.createElement("div"); add.className = "acts";
+    const inp = document.createElement("input"); inp.type = "text"; inp.placeholder = "Kunde hinzufügen …"; inp.setAttribute("list", "kl"); inp.setAttribute("aria-label", "Kunde zur Tour von " + t.user + " hinzufügen");
+    const bA = document.createElement("button"); bA.textContent = "Hinzufügen"; bA.className = "sec";
+    bA.onclick = () => { const q = inp.value.trim().toLowerCase(); if(!q) return;
+      const hit = Object.entries(K || {}).filter(([id, k]) => (k.name || k.adresse || "").toLowerCase() === q); const teil = hit.length ? hit : Object.entries(K || {}).filter(([id, k]) => ((k.name || "") + " " + (k.adresse || "")).toLowerCase().includes(q));
+      if(teil.length !== 1){ $("emsg").textContent = teil.length ? "„" + inp.value + "“ passt auf mehrere Kunden – bitte genauer." : "Kein Kunde „" + inp.value + "“ gefunden."; return; }
+      inp.value = ""; inp.blur(); befehl({ art: "hinzu", an: t.user, ids: [teil[0][0]] }); };
+    add.append(inp, bA); c.appendChild(add);
+    (t.offen || []).forEach(b => { const w = document.createElement("div"); w.className = "wait"; w.textContent = "Wartet auf Bestätigung von " + t.user + ": " + (ART[b.art] || b.art) + " – " + b.namen.join(", ") + " (" + ago(T.jetzt - b.zeit) + ")"; c.appendChild(w); });
+    box.appendChild(c);
+  });
+  let dl = $("kl"); if(!dl){ dl = document.createElement("datalist"); dl.id = "kl"; document.body.appendChild(dl); }
+  if(!dl.childElementCount) Object.values(K || {}).map(k => k.name || k.adresse).filter(Boolean).sort((a, b) => a.localeCompare(b, "de")).forEach(n => { const o = document.createElement("option"); o.value = n; dl.appendChild(o); });
+  if((T.log || []).length){
+    const lh = document.createElement("div"); lh.className = "sect"; lh.textContent = "Letzte Änderungen"; box.appendChild(lh);
+    T.log.slice(0, 8).forEach(x => { const l = document.createElement("div"); l.className = "logl" + (x.status === "abgelehnt" ? " no" : "");
+      l.textContent = new Date(x.zeit * 1000).toLocaleTimeString("de-AT", { hour: "2-digit", minute: "2-digit" }) + " " + x.an + ": " + (ART[x.art] || x.art) + " – " + x.namen.join(", ") + (x.folge ? " → " + x.folge : "") + " · " + x.status + (x.grund ? " (" + x.grund + ")" : ""); box.appendChild(l); });
+  }
+}
 async function load(){
+  loadTouren();
   try{
     const r = await fetch("api/zentrale", { credentials: "same-origin", cache: "no-store" });
     if(r.status === 401){ location.href = "login"; return; }
