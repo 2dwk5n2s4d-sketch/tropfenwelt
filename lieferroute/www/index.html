@@ -697,16 +697,20 @@ function parseZeiten(t){
   const W = [...String(t).matchAll(/(\d{1,2})(?:[:.](\d{2}))?\s*(?:uhr)?\s*(?:[-–]|bis)\s*(\d{1,2})(?:[:.](\d{2}))?/gi)]
     .map(r => [Number(r[1]) * 60 + Number(r[2] || 0), Number(r[3]) * 60 + Number(r[4] || 0)]).filter(w => w[0] < w[1] && w[1] <= 1440);
   if(W.length) return W.sort((a, b) => a[0] - b[0]);
-  const e = String(t).match(/^\s*(ab|bis)\s*(\d{1,2})(?:[:.](\d{2}))?\s*(?:uhr)?\s*$/i);   // „ab 10:00“ / „bis 14 Uhr“
+  const e = String(t).match(/^\s*(ab|bis)\b\D{0,20}?(\d{1,2})(?:[:.](\d{2}))?\s*(?:uhr)?\s*$/i);   // „ab 10:00“ / „bis 14 Uhr“ / „bis spätestens 12:00“
   if(e){ const m = Number(e[2]) * 60 + Number(e[3] || 0); if(m > 0 && m < 1440) return e[1].toLowerCase() === "ab" ? [[m, 1440]] : [[0, m]]; }
   return null;
 }
 const isoTag = (d = new Date()) => d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
 // Odoo liefert die Öffnungszeit des Liefertags fertig am Auftrag (ozTag für ozDatum); sonst die Wochentagsfelder des Kontakts
-const odooTag = k => !k ? "" : k.ozDatum === isoTag() ? (k.ozTag || "") : Array.isArray(k.wochen) ? (k.wochen[heuteTag()] || "") : "";
+// Maßgeblich ist der Liefertag der geladenen Tour (auch wenn am Vorabend geplant wird), sonst heute.
+const tourTag = () => settings.odooTag && settings.odooTag >= isoTag() ? settings.odooTag : isoTag();   // ein vergangener Liefertag gilt nicht mehr
+const immerOffen = t => /immer offen|durchgehend|rund um die uhr|24\s*h|\bSB\b/i.test(t || "");
+const odooTag = k => !k ? "" : (k.ozDatum === tourTag() || k.ozDatum === isoTag()) ? (k.ozTag || "") : Array.isArray(k.wochen) ? (k.wochen[heuteTag()] || "") : "";
 const heuteZu = k => istZu(odooTag(k));
 function windowsOf(k){
   if(!k) return null;
+  if(immerOffen(odooTag(k))) return null;      // Selbstbedienungsladen: keine Einschränkung
   const oz = parseZeiten(odooTag(k));          // Odoo geht vor: dort wird gepflegt
   if(oz) return oz;
   if(Array.isArray(k.fenster) && k.fenster.length) return k.fenster.map(w => [Number(w[0]) || 0, w[1] == null ? 1440 : Number(w[1])]).sort((a,b) => a[0] - b[0]);
@@ -1960,6 +1964,7 @@ async function odooImport(){
   const tagTxt = tag === isoTag() ? "heute" : "den " + tag.split("-").reverse().join(".");
   if(!L.length){ setStatus("In Odoo gibt es für " + tagTxt + " keine bestätigten Aufträge" + (filter ? " mit den gewählten Routen" : "") + ". Angebote (noch nicht bestätigt) werden nicht geladen."); return; }
   L.forEach(l => { if(!l.picking_id && l.sale_id) l.picking_id = "S" + l.sale_id; });   // Auftrag ohne Lieferschein
+  settings.odooTag = tag; saveLocal();
   const replace = !tourIds.length || await askConfirm(L.length + " Lieferungen in Odoo gefunden. Die Tour hat schon Stopps – was tun?", "Tour ersetzen", "Hinzufügen");
   const map = replace ? {} : { ...tourOdoo }, ids = replace ? [] : tourIds.slice();
   let neu = 0; const abholOhneAdresse = [], ruhetag = [], unlesbar = [];
@@ -1984,7 +1989,7 @@ async function odooImport(){
       await saveKunde(id, { ...k, ...(l.oeffnung ? { wochen: l.oeffnung } : {}), ...(l.oeffnung_tag != null ? { ozTag: l.oeffnung_tag, ozDatum: l.tag } : {}), odooPartner: l.partner_id, telefon: k.telefon || l.telefon || "", email: l.email || k.email || "", adresse: k.adresse || l.adresse });
     }
     if(heuteZu(kunden[id])) ruhetag.push(kunden[id].name || l.name);
-    else if(odooTag(kunden[id]) && !parseZeiten(odooTag(kunden[id]))) unlesbar.push((kunden[id].name || l.name) + " („" + odooTag(kunden[id]) + "“)");
+    else if(odooTag(kunden[id]) && !immerOffen(odooTag(kunden[id])) && !parseZeiten(odooTag(kunden[id]))) unlesbar.push((kunden[id].name || l.name) + " („" + odooTag(kunden[id]) + "“)");
     const o = { picking_id: l.picking_id, picking: l.picking, sale_id: l.sale_id, auftrag: l.auftrag, betrag: l.betrag, waehrung: l.waehrung, methode: l.methode || "", rechnung: l.rechnung, bezahlt: l.bezahlt, ls_fertig: l.ls_fertig };
     map[id] = (map[id] || []).filter(x => x.picking_id !== o.picking_id).concat([o]);
     if(!ids.includes(id)) ids.push(id);
