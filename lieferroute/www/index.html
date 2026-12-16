@@ -2009,7 +2009,7 @@ function renderOdooBox(){
   if(!odooSt || !odooSt.eingerichtet) return;
   const c = document.createElement("div"); c.className = "odoobox";
   if(odooSt.ok){
-    const b = document.createElement("button"); b.className = "primary"; b.textContent = "Heutige Lieferungen aus Odoo laden";
+    const b = document.createElement("button"); b.className = "primary"; b.textContent = tourTag() === isoTag() ? "Heutige Lieferungen aus Odoo laden" : "Lieferungen für " + tourTag().split("-").reverse().slice(0, 2).join(".") + ". aus Odoo laden";
     b.onclick = odooImport;
     const t = document.createElement("small"); t.textContent = "Odoo verbunden" + (odooSt.firma ? " · " + odooSt.firma : "") +
       (!odooSt.journal_bar ? " · ⚠ Zahlungskonto für Bar fehlt" : "") + (!odooSt.journal_karte ? " · ⚠ Zahlungskonto für Karte fehlt" : "");
@@ -2050,13 +2050,13 @@ function methodenDialog(list){
     const known = new Set(prev && prev.known || (prev ? list.map(m => m.id) : []));
     // gemerkte Auswahl; neue Routen in Odoo sind angehakt, außer Selbstabholung und Post
     const sel = new Set(list.filter(m => known.has(m.id) ? prev.ids.includes(m.id) : !selbst(m)).map(m => m.id));
-    let tag = isoTag();
+    let tag = tourTag();
     let ohne = prev ? !!prev.ohne : true;
     const m = modalBox("Welche Lieferungen laden?");
     const hint = document.createElement("p"); hint.className = "hint"; hint.textContent = "Welche Routen fährst du? Mehrere gleichzeitig möglich. „Abholung vor Ort“ und Post abwählen. Bestellungen für Abholstellen (z. B. „Abholung Spar Bromberg“) werden zum Geschäft geliefert und dort zu einem Stopp zusammengefasst. Die Auswahl wird auf diesem Handy gemerkt.";
     m.bx.appendChild(hint);
     const dl = document.createElement("label"); dl.textContent = "Liefertag"; dl.htmlFor = "odootag";
-    const di = document.createElement("input"); di.type = "date"; di.id = "odootag"; di.value = tag; di.onchange = () => { tag = di.value || isoTag(); };
+    const di = document.createElement("input"); di.type = "date"; di.id = "odootag"; di.value = tag; di.onchange = () => { tag = di.value || tourTag(); };
     m.bx.append(dl, di);
     list.forEach(x => {
       const l = document.createElement("label"); l.className = "check";
@@ -2077,7 +2077,7 @@ function methodenDialog(list){
 async function odooImport(){
   const end = new Date(); end.setHours(23, 59, 59, 0);
   const bis = end.toISOString().slice(0, 19).replace("T", " ");
-  let filter = "", tag = isoTag();
+  let filter = "", tag = tourTag();
   try{ odooMethoden = await api("odoo/liefermethoden"); }catch(e){ odooMethoden = null; }
   if(odooMethoden && odooMethoden.verfuegbar && odooMethoden.methoden.length){
     const w = await methodenDialog(odooMethoden.methoden);

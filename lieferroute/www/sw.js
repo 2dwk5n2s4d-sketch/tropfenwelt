@@ -1,5 +1,5 @@
 // Lieferroute – Offline-Speicher für die Oberfläche. Daten (/api) gehen immer live zum Server.
-const CACHE = "lieferroute-2.8.0";
+const CACHE = "lieferroute-2.8.1";
 const SHELL = ["./", "manifest.webmanifest", "icon-192.png", "icon-512.png", "apple-touch-icon.png"];
 
 self.addEventListener("install", e => {
