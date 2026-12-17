@@ -437,12 +437,14 @@ class Handler(BaseHTTPRequestHandler):
                     self._json({"verfuegbar": client.hat_liefermethoden(), "methoden": client.liefermethoden()})
             except OdooError as e:
                 self._json({"error": "odoo", "message": e.msg}, 502)
-        elif path in ("/api/odoo/positionen", "/api/odoo/produkte"):
+        elif path in ("/api/odoo/positionen", "/api/odoo/produkte", "/api/odoo/bestellinfo"):
             client, c = odoo_client()
             try:
                 with odoo_lock:
                     if path == "/api/odoo/positionen":
                         self._json(client.positionen(int((qs.get("sale") or ["0"])[0])))
+                    elif path == "/api/odoo/bestellinfo":
+                        self._json(client.bestellinfo(int((qs.get("partner") or ["0"])[0])))
                     else:
                         self._json({"produkte": client.produkte((qs.get("q") or [""])[0][:60])})
             except OdooError as e:

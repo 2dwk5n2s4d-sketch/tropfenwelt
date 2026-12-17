@@ -189,6 +189,7 @@ summary{cursor:pointer;color:var(--muted);font-size:.9rem}
 .dest{display:flex;align-items:baseline;justify-content:space-between;gap:10px}
 .deta{flex:none;font-size:1rem;font-weight:700;background:var(--accent);color:#1b1404;border-radius:8px;padding:2px 8px;font-variant-numeric:tabular-nums}
 .lgedbtn{font-size:.8rem;padding:4px 8px;min-height:34px}
+.unitbtn{flex:none;min-width:74px;min-height:40px;padding:4px 8px;border-radius:10px;border:1px solid var(--accent);background:transparent;color:inherit;font-weight:700;font-size:.85rem}
 .lgformrow{display:flex;align-items:center;justify-content:space-between;gap:10px}
 .lgformrow button{flex:none;min-height:38px;padding:6px 14px}
 .lghist{font-size:.82rem;color:var(--muted);margin-top:6px;display:grid;gap:2px}
@@ -217,7 +218,7 @@ button,.btn{overflow-wrap:normal}
 .nxalert{font-weight:600}
 .mbox.wide{max-width:520px;width:calc(100% - 24px);max-height:88vh;overflow:auto}
 .mbox textarea{width:100%;font:inherit;border:1px solid var(--line);border-radius:10px;padding:10px;background:var(--surface);color:var(--ink)}
-.qrow{display:grid;grid-template-columns:1fr 84px 34px;gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid var(--line)}
+.qrow{display:grid;grid-template-columns:1fr 84px auto;gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid var(--line)}
 .qrow input{padding:8px;text-align:right}
 .qrow small{color:var(--muted)}
 .qsum{font-weight:700;margin:8px 0}
@@ -592,13 +593,21 @@ async function api(path, opts){
 }
 const writeQ = {};
 function queued(key, fn){ const p = (writeQ[key] || Promise.resolve()).then(fn, fn); writeQ[key] = p.catch(() => {}); return p; }
+// Änderungen am Kunden, die noch zum Home Assistant unterwegs sind oder während eines Abgleichs gemacht wurden,
+// dürfen vom Abgleich nicht mit der älteren Server-Kopie überschrieben werden
+let kSeq = 0; const kTouched = {}, kPending = {};
+async function kWrite(id, fn){
+  kTouched[id] = ++kSeq; kPending[id] = (kPending[id] || 0) + 1;
+  try{ await queued("k/"+id, fn); }
+  finally{ kPending[id]--; if(!kPending[id]) delete kPending[id]; }
+}
 async function saveKunde(id, data){
   kunden[id] = data; saveLocal(); renderAll();
-  try{ await queued("k/"+id, () => api("kunden/" + encodeURIComponent(id), { method: "PUT", body: JSON.stringify(data) })); }catch(e){ dbError(e); }
+  try{ await kWrite(id, () => api("kunden/" + encodeURIComponent(id), { method: "PUT", body: JSON.stringify(data) })); }catch(e){ dbError(e); }
 }
 async function deleteKunde(id){
   delete kunden[id]; tourIds = tourIds.filter(x => x !== id); saveLocal(); renderAll();
-  try{ await queued("k/"+id, () => api("kunden/" + encodeURIComponent(id), { method: "DELETE" })); await saveTour(); }catch(e){ dbError(e); }
+  try{ await kWrite(id, () => api("kunden/" + encodeURIComponent(id), { method: "DELETE" })); await saveTour(); }catch(e){ dbError(e); }
 }
 async function saveTour(){
   saveLocal();
@@ -610,6 +619,7 @@ async function syncState(force){
   try{
     const v = await api("version");
     if(!force && v.version === serverVer) return;
+    const seq0 = kSeq;
     const st = await api("state");
     serverVer = st.version; userName = st.user || ""; istZentrale = !!st.zentrale; befehle = st.befehle || [];
     renderFoot(st.public);
@@ -618,7 +628,11 @@ async function syncState(force){
       for(const [id, v2] of Object.entries(kunden)) await queued("k/"+id, () => api("kunden/" + encodeURIComponent(id), { method: "PUT", body: JSON.stringify(v2) }));
       await saveTour();
     }else{
-      kunden = st.kunden || {};
+      const neu = st.kunden || {};
+      Object.keys(kTouched).forEach(id => {
+        if(kTouched[id] > seq0 || kPending[id]){ if(kunden[id]) neu[id] = kunden[id]; else delete neu[id]; serverVer = -1; }   // lokal neuer: behalten, gleich nochmal abgleichen
+      });
+      kunden = neu;
       if(Array.isArray(st.tour)) tourIds = st.tour.filter(id => kunden[id]);
       if(st.tour_odoo && typeof st.tour_odoo === "object") tourOdoo = st.tour_odoo;
       if(st.tour_tag && st.tour_tag >= isoTag() && st.tour_tag !== settings.startTag){ settings.startTag = st.tour_tag; plan = null; }
@@ -2375,31 +2389,63 @@ function notizDialog(id){
 const rid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 const stepOf = u => /kg|l\b|liter/i.test(u || "") ? 0.5 : 1;
 const qfmt = q => String(Math.round(q * 1000) / 1000).replace(".", ",");
-function qtyRow(p, onChange){
+const istKg = u => /kg|gramm|\bg\b/i.test(u || "");
+function qtyRow(p, onChange, umschalt){
   const r = document.createElement("div"); r.className = "qrow";
-  const n = document.createElement("span"); n.textContent = p.produkt + (p.preis != null ? " · " + eur(p.preis) + (p.einheit ? "/" + p.einheit : "") : "");
-  const i = document.createElement("input"); i.type = "number"; i.min = "0"; i.step = String(stepOf(p.einheit)); i.inputMode = "decimal"; i.value = p.menge; i.setAttribute("aria-label", "Menge " + p.produkt);
+  const stk = () => p.art === "stk";
+  const n = document.createElement("span");
+  const i = document.createElement("input"); i.type = "number"; i.min = "0"; i.inputMode = "decimal"; i.value = p.menge; i.setAttribute("aria-label", "Menge " + p.produkt);
   i.oninput = () => { p.menge = Math.max(0, parseFloat(String(i.value).replace(",", ".")) || 0); if(onChange) onChange(); };
-  const u = document.createElement("small"); u.textContent = p.einheit || "";
-  r.append(n, i, u); p._inp = i; return r;
+  const u = umschalt && istKg(p.einheit) ? document.createElement("button") : document.createElement("small");
+  const show = () => {
+    n.textContent = p.produkt + (p.preis != null && !stk() ? " · " + eur(p.preis) + (p.einheit ? "/" + p.einheit : "") : "");
+    i.step = stk() ? "1" : String(stepOf(p.einheit));
+    u.textContent = umschalt && istKg(p.einheit) ? (stk() ? "Stück ⇄" : "kg ⇄") : (stk() && umschalt ? "Stück" : p.einheit || "");
+  };
+  if(u.tagName === "BUTTON"){
+    u.type = "button"; u.className = "unitbtn"; u.setAttribute("aria-label", "Zwischen Stück und Kilo umschalten");
+    u.onclick = () => {
+      p.art = stk() ? "kg" : "stk";
+      const h = stk() ? p.heuteStk : p.heuteKg;
+      if(h != null){ p.menge = h; i.value = qfmt(h).replace(",", "."); }
+      else if(stk()){ p.menge = Math.round(p.menge); i.value = p.menge; }
+      show(); if(onChange) onChange();
+    };
+  }
+  show(); r.append(n, i, u); p._inp = i; return r;
 }
 async function neueBestellung(id, saleId){
   const k = kunden[id]; if(!k || !k.odooPartner) return;
   const m = modalBox("Neue Bestellung – " + (k.name || k.adresse));
   const info = document.createElement("p"); info.className = "hint"; info.textContent = "Lade letzte Bestellung aus Odoo …"; m.bx.appendChild(info);
+  // Kundengruppe: Gastro bestellt standardmäßig in kg, alle anderen in Stück – je Zeile umschaltbar
+  let bi = { gruppe: "", stueck: false };
+  try{ bi = await api("odoo/bestellinfo?partner=" + k.odooPartner); }catch(e){}
+  const umschalt = !!bi.stueck, gastro = bi.gruppe === "2_gastro";
+  const artFuer = p => !istKg(p.einheit) ? "stk" : (umschalt && !gastro ? "stk" : "kg");
   let rows = [];
   if(saleId){
-    try{ const r = await api("odoo/positionen?sale=" + saleId); rows = r.positionen.map(p => ({ product_id: p.product_id, produkt: p.produkt, einheit: p.einheit, preis: p.preis, menge: p.menge, heute: p.menge })); info.textContent = "Vorlage: " + r.auftrag + " (heute)"; }
+    try{ const r = await api("odoo/positionen?sale=" + saleId);
+      rows = r.positionen.map(p => { const x = { product_id: p.product_id, produkt: p.produkt, einheit: p.einheit, preis: p.preis,
+        heuteKg: istKg(p.einheit) ? p.menge : null, heuteStk: p.stueck != null && p.stueck > 0 ? p.stueck : (!istKg(p.einheit) ? p.menge : null) };
+        x.art = artFuer(p); if(x.art === "stk" && x.heuteStk == null && istKg(p.einheit)) x.art = gastro || !umschalt ? "kg" : "stk";
+        x.menge = (x.art === "stk" ? x.heuteStk : x.heuteKg) ?? 0; x.heute = x.menge; return x; });
+      info.textContent = "Vorlage: " + r.auftrag + " (heute)"; }
     catch(e){ info.textContent = "Letzte Bestellung nicht ladbar (" + (e.message || "offline") + ") – Produkte unten suchen."; }
   }else info.textContent = "Produkte unten suchen und Mengen eintragen.";
+  const gh = document.createElement("p"); gh.className = "hint";
+  gh.textContent = !umschalt ? "Bestellung in kg (in Odoo ist kein Stück-Feld an der Auftragszeile gefunden)."
+    : (gastro ? "Gastro: vorbelegt in kg." : "Vorbelegt in Stück.") + " Mit „kg ⇄“ / „Stück ⇄“ je Produkt umschalten.";
   const dl = document.createElement("label"); dl.textContent = "Liefertermin";
   const di = document.createElement("input"); di.type = "date"; const nd = new Date(Date.now() + 7 * 86400000); di.value = nd.toISOString().slice(0, 10);
   const quick = document.createElement("div"); quick.className = "tgrid3"; quick.style.margin = "10px 0";
   const list = document.createElement("div"); list.className = "qlist";
   const sum = document.createElement("div"); sum.className = "qsum";
-  const upd = () => { const t = rows.reduce((a, p) => a + (p.preis || 0) * p.menge, 0); sum.textContent = "ca. " + eur(t) + " (Preise laut Odoo-Preisliste werden beim Anlegen übernommen)"; };
-  const paint = () => { list.innerHTML = ""; rows.forEach(p => list.appendChild(qtyRow(p, upd))); if(!rows.length){ const t = document.createElement("p"); t.className = "hint"; t.textContent = "Noch keine Produkte."; list.appendChild(t); } upd(); };
-  [["Wie heute", p => p.heute ?? p.menge], ["Hälfte", p => { const st = stepOf(p.einheit), h = (p.heute ?? p.menge) / 2; return st === 1 ? Math.ceil(h) : Math.round(h / st) * st; }], ["Alles 0", () => 0]].forEach(([lab, fn]) => {
+  const upd = () => { const kg = rows.filter(p => p.art !== "stk" || !istKg(p.einheit)), t = kg.reduce((a, p) => a + (p.preis || 0) * p.menge, 0);
+    const st = rows.filter(p => p.art === "stk" && istKg(p.einheit) && p.menge > 0).reduce((a, p) => a + p.menge, 0);
+    sum.textContent = "ca. " + eur(t) + (st ? " + " + qfmt(st) + " Stück (Preis nach dem Wiegen)" : "") + " – Preise laut Odoo-Preisliste"; };
+  const paint = () => { list.innerHTML = ""; rows.forEach(p => list.appendChild(qtyRow(p, upd, umschalt))); if(!rows.length){ const t = document.createElement("p"); t.className = "hint"; t.textContent = "Noch keine Produkte."; list.appendChild(t); } upd(); };
+  [["Wie heute", p => p.heute ?? p.menge], ["Hälfte", p => { const st = p.art === "stk" ? 1 : stepOf(p.einheit), h = (p.heute ?? p.menge) / 2; return st === 1 ? Math.ceil(h) : Math.round(h / st) * st; }], ["Alles 0", () => 0]].forEach(([lab, fn]) => {
     const b = document.createElement("button"); b.className = "ghost2"; b.textContent = lab; b.onclick = () => { rows.forEach(p => p.menge = fn(p)); paint(); }; quick.appendChild(b);
   });
   const sl = document.createElement("label"); sl.textContent = "Produkt hinzufügen";
@@ -2410,7 +2456,7 @@ async function neueBestellung(id, saleId){
     sr.innerHTML = ""; const q = si.value.trim(); if(q.length < 2) return;
     try{ const r = await api("odoo/produkte?q=" + encodeURIComponent(q));
       r.produkte.forEach(p => { const b = document.createElement("button"); b.className = "sugg"; b.textContent = p.produkt + (p.preis != null ? " · " + eur(p.preis) : "");
-        b.onclick = () => { const ex = rows.find(x => x.product_id === p.product_id); if(ex) ex.menge += stepOf(ex.einheit); else rows.push({ ...p, menge: 1 }); si.value = ""; sr.innerHTML = ""; paint(); };
+        b.onclick = () => { const ex = rows.find(x => x.product_id === p.product_id); if(ex) ex.menge += ex.art === "stk" ? 1 : stepOf(ex.einheit); else rows.push({ ...p, art: artFuer(p), menge: 1 }); si.value = ""; sr.innerHTML = ""; paint(); };
         sr.appendChild(b); });
       if(!r.produkte.length) sr.textContent = "Nichts gefunden.";
     }catch(e){ sr.textContent = "Suche nicht möglich (" + (e.message || "offline") + ")"; }
@@ -2422,14 +2468,14 @@ async function neueBestellung(id, saleId){
   const cn = document.createElement("button"); cn.className = "secondary"; cn.textContent = "Abbrechen"; cn.onclick = m.close;
   const ok = document.createElement("button"); ok.className = "primary"; ok.textContent = "Angebot anlegen";
   ok.onclick = () => {
-    const pos = rows.filter(p => p.menge > 0).map(p => ({ product_id: p.product_id, menge: p.menge }));
+    const pos = rows.filter(p => p.menge > 0).map(p => ({ product_id: p.product_id, menge: p.art === "stk" ? Math.round(p.menge) : p.menge, einheit: p.art === "stk" && umschalt ? "stk" : "kg" }));
     if(!pos.length){ si.focus(); sr.textContent = "Bitte mindestens ein Produkt mit Menge eintragen."; return; }
     m.close();
     odooEnqueue("bestellung", "B" + rid(), { partner_id: k.odooPartner, positionen: pos, datum: di.value, notiz: nt.value.trim(), vorlage: info.textContent.startsWith("Vorlage: ") ? info.textContent.slice(9).split(" ")[0] : "" }, k.name || k.adresse);
     setStatus("Neue Bestellung für " + (k.name || k.adresse) + " wird an Odoo gesendet …");
   };
   row.append(cn, ok);
-  m.bx.append(dl, di, quick, list, sum, sl, si, sr, nl, nt, hint, row);
+  m.bx.append(gh, dl, di, quick, list, sum, sl, si, sr, nl, nt, hint, row);
   paint();
 }
 async function mengeAendern(s){

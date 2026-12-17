@@ -3,6 +3,7 @@
 Spricht die neue JSON-2-Schnittstelle (Odoo 19 und neuer) und fällt automatisch auf die
 ältere JSON-RPC-Schnittstelle zurück (Odoo 18). Nur Python-Standardbibliothek.
 """
+import re
 import json, time, html, urllib.request, urllib.error
 
 
@@ -143,6 +144,81 @@ class Odoo:
         r = self.call("delivery.carrier", "search_read", domain=[], fields=["name", "delivery_type"], order="sequence, name")
         return [{"id": c["id"], "name": c["name"], "typ": c.get("delivery_type") or ""} for c in r]
 
+    def telfelder(self):
+        """Telefonfelder am Kontakt (phone, und mobile falls vorhanden)."""
+        if getattr(self, "_tf", None) is None:
+            try:
+                fl = self.call("res.partner", "fields_get", allfields=["phone", "mobile"], attributes=["type"]) or {}
+            except OdooError:
+                fl = {}
+            self._tf = [f for f in ("phone", "mobile") if f in fl] or ["phone"]
+        return self._tf
+
+    def _tel(self, p):
+        for f in self.telfelder():
+            v = (p or {}).get(f)
+            if v:
+                return v
+        return ""
+
+    def _tel_rueckgriff(self, partners, weitere_ids):
+        """Nummern von Firmenkontakt bzw. Auftraggeber, wenn die Lieferadresse keine hat."""
+        ids_ = sorted({i for i in weitere_ids if i} - set(partners))
+        extra = {p["id"]: p for p in (self.call("res.partner", "read", ids=ids_, fields=self.telfelder()) if ids_ else [])}
+        extra.update(partners)
+        return extra
+
+    def bestellfelder(self):
+        """Zusatzfelder an der Auftragszeile (Weg B): Stückzahl und Packungsart – über die Bezeichnung gefunden."""
+        if getattr(self, "_bf", None) is None:
+            bf = {"stueck": None, "packung": None, "einzeln": None}
+            try:
+                fl = self.call("sale.order.line", "fields_get", attributes=["string", "type", "selection"]) or {}
+            except OdooError:
+                fl = {}
+            for n in sorted(fl):
+                f = fl[n] or {}
+                if not n.startswith("x_"):
+                    continue
+                t = (f.get("string") or "") + " " + n
+                if not bf["stueck"] and f.get("type") in ("integer", "float") and re.search(r"st(ü|ue|u)ck", t, re.I):
+                    bf["stueck"] = n
+                if not bf["packung"] and f.get("type") == "selection" and re.search(r"packung", t, re.I):
+                    bf["packung"] = n
+                    for k, lab in f.get("selection") or []:
+                        if re.search(r"einzel", str(lab) + " " + str(k), re.I):
+                            bf["einzeln"] = k
+            self._bf = bf
+        return self._bf
+
+    def kundengruppe(self, partner_id):
+        """Kundengruppe (1_handel, 2_gastro, …): aus einem Auswahlfeld am Kontakt, sonst aus dem letzten Auftrag."""
+        if getattr(self, "_kgf", None) is None:
+            try:
+                fl = self.call("res.partner", "fields_get", attributes=["type", "selection"]) or {}
+            except OdooError:
+                fl = {}
+            self._kgf = next((n for n in sorted(fl) if n.startswith("x_") and (fl[n] or {}).get("type") == "selection"
+                              and any(str(k) == "2_gastro" for k, _ in (fl[n].get("selection") or []))), "")
+        if self._kgf:
+            r = self.call("res.partner", "read", ids=[partner_id], fields=[self._kgf, "commercial_partner_id"])
+            if r:
+                g = r[0].get(self._kgf)
+                com = (r[0].get("commercial_partner_id") or [None])[0]
+                if not g and com and com != partner_id:
+                    c = self.call("res.partner", "read", ids=[com], fields=[self._kgf])
+                    g = c[0].get(self._kgf) if c else ""
+                if g:
+                    return g
+        if "x_kundengruppe" in self.auftragsfelder():
+            r = self.call("sale.order", "search_read", domain=[["partner_id", "=", partner_id]], fields=["x_kundengruppe"], order="id desc", limit=1)
+            if r and r[0].get("x_kundengruppe"):
+                return r[0]["x_kundengruppe"]
+        return ""
+
+    def bestellinfo(self, partner_id):
+        return {"gruppe": self.kundengruppe(partner_id), "stueck": bool(self.bestellfelder()["stueck"])}
+
     def auftragsfelder(self):
         """Zusatzfelder am Verkaufsauftrag (Wochenablauf): Liefertermin, Lieferadresse, Öffnungszeit am Liefertag …"""
         if not getattr(self, "_af", None):
@@ -176,7 +252,9 @@ class Odoo:
         sos = [so for so in sos if so.get("x_kundengruppe") != "5_eigen"]          # Eigenbedarf wird nicht ausgeliefert
         pids = sorted({so["partner_shipping_id"][0] for so in sos if so.get("partner_shipping_id")})
         partners = {p["id"]: p for p in (self.call("res.partner", "read", ids=pids,
-                    fields=["name", "street", "zip", "city", "phone", "email", "commercial_partner_id"]) if pids else [])}
+                    fields=["name", "street", "zip", "city", "email", "commercial_partner_id"] + self.telfelder()) if pids else [])}
+        telp = self._tel_rueckgriff(partners, [(p.get("commercial_partner_id") or [None])[0] for p in partners.values()]
+                                    + [(so.get("partner_id") or [None])[0] for so in sos])
         kids = sorted({i for so in sos for i in (so.get("picking_ids") or [])})
         picks = {p["id"]: p for p in (self.call("stock.picking", "read", ids=kids, fields=["name", "state", "picking_type_code"]) if kids else [])}
         iids = sorted({i for so in sos for i in (so.get("invoice_ids") or [])})
@@ -201,7 +279,8 @@ class Odoo:
                 "partner_id": pa.get("id"), "firma_id": com[0] if com else pa.get("id"),
                 "name": (com[1] if com and com[1] else pa.get("name")) or "",
                 "kontakt": pa.get("name") or "",
-                "adresse": adr, "telefon": (so.get("x_liefer_tel") or pa.get("phone") or ""), "email": pa.get("email") or "",
+                "adresse": adr, "telefon": (so.get("x_liefer_tel") or self._tel(pa) or self._tel(telp.get((pa.get("commercial_partner_id") or [None])[0]))
+                            or self._tel(telp.get((so.get("partner_id") or [None])[0])) or ""), "email": pa.get("email") or "",
                 "methode_id": (so.get("carrier_id") or [None])[0], "methode": (so.get("carrier_id") or [None, ""])[1] if so.get("carrier_id") else "",
                 **({"oeffnung_tag": (so.get("x_oeffnung") or "").strip(), "tag": tag} if "x_oeffnung" in af else {}),
             })
@@ -219,7 +298,8 @@ class Odoo:
         sids = sorted({p["sale_id"][0] for p in picks if p.get("sale_id")})
         of = self.oeffnungsfelder()
         partners = {p["id"]: p for p in (self.call("res.partner", "read", ids=pids,
-                    fields=["name", "street", "zip", "city", "phone", "email", "commercial_partner_id"] + of) if pids else [])}
+                    fields=["name", "street", "zip", "city", "email", "commercial_partner_id"] + self.telfelder() + of) if pids else [])}
+        telp = self._tel_rueckgriff(partners, [(p.get("commercial_partner_id") or [None])[0] for p in partners.values()])
         # Öffnungszeiten stehen meist bei der Firma, die Lieferadresse kann eigene haben
         firmen = {}
         if of:
@@ -247,7 +327,7 @@ class Odoo:
                 "name": (com[1] if com and com[1] else pa.get("name")) or "",
                 "kontakt": pa.get("name") or "",
                 "adresse": ", ".join(x for x in [pa.get("street") or "", " ".join(x for x in [pa.get("zip") or "", pa.get("city") or ""] if x)] if x),
-                "telefon": pa.get("phone") or "", "email": pa.get("email") or "",
+                "telefon": self._tel(pa) or self._tel(telp.get(com[0] if com else None)) or "", "email": pa.get("email") or "",
                 "methode_id": (p.get("carrier_id") or [None])[0], "methode": (p.get("carrier_id") or [None, ""])[1] if p.get("carrier_id") else "",
                 **({"oeffnung": oz} if oz is not None else {}),
             })
@@ -368,7 +448,8 @@ class Odoo:
             raise OdooError("Verkaufsauftrag nicht gefunden.", 404)
         so = so[0]
         lines = self.call("sale.order.line", "read", ids=so.get("order_line") or [],
-                          fields=["product_id", "name", "product_uom_qty", "price_unit", "price_subtotal", "display_type", "qty_delivered"]) if so.get("order_line") else []
+                          fields=["product_id", "name", "product_uom_qty", "price_unit", "price_subtotal", "display_type", "qty_delivered"]
+                          + ([self.bestellfelder()["stueck"]] if self.bestellfelder()["stueck"] else [])) if so.get("order_line") else []
         lines = [l for l in lines if not l.get("display_type") and l.get("product_id")]
         prods = {p["id"]: p for p in (self.call("product.product", "read", ids=sorted({l["product_id"][0] for l in lines}), fields=["uom_id"]) if lines else [])}
         inv = self._rechnung_finden(so.get("invoice_ids") or [])
@@ -376,7 +457,8 @@ class Odoo:
                 "status": so.get("state"), "rechnung": bool(inv and inv.get("state") == "posted"),
                 "positionen": [{"id": l["id"], "product_id": l["product_id"][0], "produkt": l["product_id"][1], "text": l.get("name") or "",
                                 "menge": l.get("product_uom_qty") or 0, "preis": l.get("price_unit"), "summe": l.get("price_subtotal"),
-                                "einheit": ((prods.get(l["product_id"][0]) or {}).get("uom_id") or [0, ""])[1]} for l in lines]}
+                                "einheit": ((prods.get(l["product_id"][0]) or {}).get("uom_id") or [0, ""])[1],
+                                "stueck": (l.get(self.bestellfelder()["stueck"]) or 0) if self.bestellfelder()["stueck"] else None} for l in lines]}
 
     def produkte(self, q):
         dom = [["sale_ok", "=", True]]
@@ -435,26 +517,69 @@ class Odoo:
             return "als Notiz vermerkt"
 
     def neue_bestellung(self, partner_id, positionen, datum, notiz, user_name="", vorlage=""):
-        """Legt ein Angebot (nicht bestätigt) an. positionen = [{product_id, menge}]"""
-        lines = [[0, 0, {"product_id": int(p["product_id"]), "product_uom_qty": float(p["menge"])}]
-                 for p in positionen if float(p.get("menge") or 0) > 0]
-        if not lines:
+        """Legt ein Angebot (nicht bestätigt) an. positionen = [{product_id, menge, einheit: "stk"|"kg"}].
+        Stück: Stückzahl ins Stück-Feld der Zeile (Weg B), Packungsart „einzeln“ außer bei Gastro;
+        die kg-Menge wird nur geschätzt, wenn das Produkt ein Durchschnittsgewicht hat – gewogen wird im Büro."""
+        pos = [p for p in positionen if float(p.get("menge") or 0) > 0]
+        if not pos:
             raise OdooError("Keine Positionen mit Menge.", 400)
+        bf = self.bestellfelder()
+        stk = [p for p in pos if p.get("einheit") == "stk"]
+        if stk and not bf["stueck"]:
+            raise OdooError("In Odoo gibt es an der Auftragszeile kein Feld für die Stückzahl – bitte in kg bestellen.", 400)
+        gruppe = self.kundengruppe(int(partner_id)) if stk else ""
+        prods = {}
+        if stk:
+            pf = self.call("product.product", "fields_get", attributes=["string", "type"]) or {}
+            gw = next((n for n in sorted(pf) if n.startswith("x_") and (pf[n] or {}).get("type") == "float"
+                       and re.search(r"durchschnitt", (pf[n].get("string") or "") + " " + n, re.I)), None)
+            prods = {p["id"]: p for p in self.call("product.product", "read", ids=sorted({int(p["product_id"]) for p in stk}),
+                                                    fields=["uom_id", "display_name"] + ([gw] if gw else []))}
+        lines, texte, unsicher = [], [], []
+        for p in pos:
+            menge = float(p["menge"])
+            v = {"product_id": int(p["product_id"])}
+            if p.get("einheit") == "stk":
+                n = int(round(menge))
+                pr = prods.get(int(p["product_id"]), {})
+                uom = ((pr.get("uom_id") or [0, ""])[1] or "").lower()
+                v[bf["stueck"]] = n
+                if not re.search(r"kg|gramm|\bg\b", uom):            # Glas, Stück …: Menge = Stückzahl
+                    v["product_uom_qty"] = n
+                else:
+                    g = next((pr[k] for k in pr if k.startswith("x_") and isinstance(pr[k], (int, float)) and pr[k]), 0)
+                    if g:
+                        v["product_uom_qty"] = round(n * (g / 1000.0 if g > 5 else g), 3)
+                    else:
+                        v["product_uom_qty"] = 0
+                        unsicher.append(pr.get("display_name") or str(p["product_id"]))
+                if bf["packung"] and bf["einzeln"] and gruppe != "2_gastro":
+                    v[bf["packung"]] = bf["einzeln"]
+                texte.append(_zahl(n) + " Stück " + (pr.get("display_name") or ""))
+            else:
+                v["product_uom_qty"] = menge
+            lines.append([0, 0, v])
         vals = {"partner_id": int(partner_id), "order_line": lines}
         if datum:
             vals["commitment_date"] = datum + " 06:00:00" if len(datum) == 10 else datum
+            if "x_liefertag" in self.auftragsfelder():
+                vals["x_liefertag"] = datum[:10]
         if vorlage:
             vals["origin"] = vorlage
         r = self.call("sale.order", "create", vals_list=[vals])
         sid = r[0] if isinstance(r, list) else r
         so = self.call("sale.order", "read", ids=[sid], fields=["name", "amount_total"])[0]
         text = "Neue Bestellung bei der Lieferung aufgenommen" + (" für " + _datum(datum) if datum else "") + (". Wunsch: " + notiz if notiz else "") + "."
+        if texte:
+            text += " Bestellt in Stück: " + ", ".join(texte) + "."
+        if unsicher:
+            text += " kg-Menge noch offen (kein Durchschnittsgewicht hinterlegt): " + ", ".join(unsicher) + "."
         try:
             self.note("sale.order", sid, text)
         except OdooError:
             pass
         auf = self.aufgabe("sale.order", sid, "Angebot aus Lieferroute prüfen und bestätigen", text, user_name)
-        return {"angebot": so["name"], "angebot_id": sid, "betrag": so.get("amount_total"), "aufgabe": auf}
+        return {"angebot": so["name"], "angebot_id": sid, "betrag": so.get("amount_total"), "aufgabe": auf, "kg_offen": unsicher}
 
     def notiz(self, partner_id, text, art, user_name=""):
         titel = {"naechste": "Für die nächste Lieferung", "dauerhaft": "Dauerhafter Hinweis", "buero": "Wunsch/Anmerkung vom Kunden"}.get(art, "Notiz")
