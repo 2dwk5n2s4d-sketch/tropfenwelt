@@ -758,7 +758,7 @@ def _odoo_post(self, path):
                 if isinstance(pid, str) and pid.startswith("S"):       # Auftrag ohne Lieferschein
                     sid, pid = int(pid[1:]), None
                 res = client.liefern(int(pid) if pid else None, b.get("leergut") or "", b.get("bestand") or "", bool(b.get("mail", False)),
-                                     str(b.get("kuehlbox") or "")[:120], int(sid) if sid else None, str(b.get("fahrzeug") or "")[:40])
+                                     str(b.get("kuehlbox") or "")[:120], int(sid) if sid else None, str(b.get("fahrzeug") or "")[:40], bool(b.get("nachtrag", False)))
             else:
                 zahlung = b.get("zahlung")
                 if zahlung not in ("bar", "karte", "ueberweisung"):

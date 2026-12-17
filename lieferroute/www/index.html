@@ -69,7 +69,7 @@ ul{list-style:none;padding:0;margin:16px 0}
 .stop small.low,.stop small.wait{color:var(--warn)}
 .stop .time{flex:none;max-width:40%;text-align:right;font-weight:700;font-variant-numeric:tabular-nums}
 .stop .time small{font-weight:400}
-.stop.done{opacity:.6}
+.stop.done > :not(button){opacity:.6}
 .stop.next{border:2px solid var(--accent)}
 .del{flex:none;background:transparent;color:var(--muted);padding:4px 10px;font-size:1.4rem;line-height:1;min-height:40px}
 .num{flex:none;width:30px;height:30px;border-radius:50%;background:var(--accent);color:#1b1404;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:.9rem}
@@ -1614,6 +1614,12 @@ async function editLeergut(id, tripIdx){
     });
     l.lg = lgKeys(lg.ab, lg.zu).length ? lg : null;
     saveLocal();
+    const s = trip.order[tripIdx];
+    if(s && s.id === id && s.odoo && s.odoo.length){
+      const o = s.odoo.find(x => !x.kunde) || s.odoo[0];
+      const txt = [lgText(ab) ? "beim Kunden mehr: " + lgText(ab) : "", lgText(zu) ? "beim Kunden weniger: " + lgText(zu) : ""].filter(Boolean).join(" · ");
+      odooEnqueue("liefern", "K" + o.picking_id + "-" + Date.now(), { picking_id: o.picking_id, sale_id: o.sale_id || null, leergut: txt, bestand: lgText(after) || "nichts", mail: false, nachtrag: true }, titleOf(s) + " (Leergut)");
+    }
   }
   renderAll();
   return true;
@@ -1995,6 +2001,9 @@ function odooStopText(s){
     const ql = odooQ.find(q => q.op === "L" + o.picking_id && q.state !== "ok"), qr = o.sale_id && odooQ.find(q => q.op === "R" + o.sale_id && q.state !== "ok");
     if(l && l.state === "ok") parts.push((l.res.lieferung || "Zustellung vermerkt") + (l.res.lieferschein && l.res.lieferschein !== "nicht gewünscht" ? " · Lieferschein: " + l.res.lieferschein : ""));
     else if(ql) parts.push(ql.state === "fehler" ? "⚠ Lieferung: " + ql.err : ql.state === "temp" ? "Lieferschein wartet auf den Kühlbox-Wert vom Fühler …" : "Zustellung wird in Odoo vermerkt …");
+    const mk = Object.keys(odooLog).filter(x => x.startsWith("M" + o.picking_id + "-")).sort().pop(), mq = odooQ.find(q => q.op.startsWith("M" + o.picking_id + "-") && q.state !== "ok");
+    if(mq) parts.push(mq.state === "fehler" ? "⚠ Lieferschein: " + mq.err : "Lieferschein wird gesendet …");
+    else if(mk && odooLog[mk].state === "ok") parts.push("Lieferschein nachträglich: " + (odooLog[mk].res.lieferschein || ""));
     if(r && r.state === "ok") parts.push("Rechnung " + (r.res.rechnung || "") + ": " + (r.res.zahlung || ""));
     else if(qr) parts.push(qr.state === "fehler" ? "⚠ Zahlung: " + qr.err : "Zahlung wird gebucht …");
   });
@@ -2225,6 +2234,23 @@ function payPanel(pos){
 function sendInvoice(s, P){
   s.odoo.forEach(o => { if(payNoetig(o)) odooEnqueue("rechnung", "R" + o.sale_id, { sale_id: o.sale_id, zahlung: P.art, sumup_tx: P.tx || "", karte_manuell: !!P.manuell }, titleOf(s)); });
   saveLocal(); renderResult();
+}
+/* Erledigter Stopp: nachträglich Leergut ändern, Lieferschein senden, Zahlung buchen */
+async function doneActions(s, i){
+  const opts = [{ key: "lg", label: "Leergut ändern", cls: "primary" }];
+  const ls = (s.odoo || []).filter(o => o.picking_id && !String(o.picking_id).startsWith("S"));   // ob der Lieferschein in Odoo inzwischen abgeschlossen ist, prüft der Server beim Senden
+  if(ls.length) opts.push({ key: "ls", label: "Lieferschein per E-Mail senden" });
+  if(s.odoo && s.odoo.length && !s.odoo.every(o => !payNoetig(o) || odooDone("R" + o.sale_id))) opts.push({ key: "pay", label: "Zahlung buchen" });
+  const a = await choose(titleOf(s) + " – nachträglich ändern", opts);
+  if(a === "lg") return editLeergut(s.id, i);
+  if(a === "pay") return invoiceLater(s, i);
+  if(a === "ls"){
+    const k = kunden[s.id];
+    if(!await askConfirm("Lieferschein jetzt per E-Mail an " + titleOf(s) + " senden?" + (k && k.email ? "\n" + k.email : ""), "Senden", "Abbrechen")) return;
+    const t = Date.now();
+    ls.forEach(o => odooEnqueue("liefern", "M" + o.picking_id + "-" + t, { picking_id: o.picking_id, sale_id: o.sale_id || null, mail: true, nachtrag: true }, titleOf(s) + " (Lieferschein)"));
+    renderResult();
+  }
 }
 async function invoiceLater(s0, i){
   const s = { ...s0, odoo: (s0.odoo || []).filter(payNoetig) };
@@ -2829,15 +2855,11 @@ function renderResult(){
       else if(i === pos) stopItem(ul, i+1, titleOf(s), s.note, "next", fmt(msToMin(trip.arriveAt)), "angekommen");
       else{
         const li = stopItem(ul, i+1, titleOf(s), s.note + (lg.lg && lgText(lg.lg.ab) ? " · ↑ " + lgText(lg.lg.ab) : "") + (lg.lg && lgText(lg.lg.zu) ? " · ↓ " + lgText(lg.lg.zu) : ""), "done", fmt(msToMin(lg.arrive)), Math.round((lg.depart - lg.arrive)/60000) + " min Stopp");
-        const lb = document.createElement("button"); lb.className = "edit lgedbtn"; lb.textContent = "Leergut"; lb.onclick = () => editLeergut(s.id, i);
+        const lb = document.createElement("button"); lb.className = "edit lgedbtn"; lb.textContent = "Ändern"; lb.setAttribute("aria-label", "Erledigten Stopp nachträglich ändern"); lb.onclick = () => doneActions(s, i);
         li.appendChild(lb);
         if(s.odoo && s.odoo.length){
           const os = odooStopText(s);
           if(os){ const x = document.createElement("small"); x.className = "odst"; x.textContent = os; li.children[1].appendChild(x); }
-          if(!s.odoo.every(o => !payNoetig(o) || odooDone("R" + o.sale_id))){
-            const rb = document.createElement("button"); rb.className = "edit lgedbtn"; rb.textContent = "Zahlung"; rb.onclick = () => invoiceLater(s, i);
-            li.appendChild(rb);
-          }
         }
       }
     }else{

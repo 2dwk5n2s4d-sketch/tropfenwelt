@@ -253,7 +253,7 @@ class Odoo:
             })
         return out
 
-    def liefern(self, picking_id, leergut_text, bestand_text, mail, kuehlbox="", sale_id=None, fahrzeug=""):
+    def liefern(self, picking_id, leergut_text, bestand_text, mail, kuehlbox="", sale_id=None, fahrzeug="", nachtrag=False):
         """Zustellung vermerken, Leergut abgleichen, auf Wunsch Lieferschein senden. Mehrfaches Aufrufen schadet nicht.
         Mengen und Gewichte werden NIE verändert und der Lieferschein wird NICHT abgeschlossen – das macht das Büro nach dem Wiegen."""
         res = {"lieferung": "", "lieferschein": ""}
@@ -273,11 +273,14 @@ class Odoo:
         partner = ((p or {}).get("partner_id") or (so or {}).get("partner_shipping_id") or [None])[0]
         beleg = p["name"] if p else so["name"]
         ziel = ("stock.picking", picking_id) if p else ("sale.order", sale_id)
-        self.note(ziel[0], ziel[1], "Zugestellt am " + time.strftime("%d.%m.%Y um %H:%M") + " (Lieferroute" + (", " + fahrzeug if fahrzeug else "") + ").")
         offen = bool(p) and p["state"] != "done"
-        res["lieferung"] = "Zustellung vermerkt" + (" · Lieferschein in Odoo noch offen" if offen else "")
+        if nachtrag:                                   # nachträgliche Änderung: Zustellung ist schon vermerkt
+            res["lieferung"] = "Nachtrag"
+        else:
+            self.note(ziel[0], ziel[1], "Zugestellt am " + time.strftime("%d.%m.%Y um %H:%M") + " (Lieferroute" + (", " + fahrzeug if fahrzeug else "") + ").")
+            res["lieferung"] = "Zustellung vermerkt" + (" · Lieferschein in Odoo noch offen" if offen else "")
         if leergut_text:
-            txt = "Leergut (" + beleg + ", Lieferroute): " + leergut_text + (" · Offen beim Kunden: " + bestand_text if bestand_text else "")
+            txt = ("Leergut-Korrektur (" if nachtrag else "Leergut (") + beleg + ", Lieferroute): " + leergut_text + (" · Offen beim Kunden: " + bestand_text if bestand_text else "")
             for model, rid in (ziel, ("res.partner", partner)):
                 if rid:
                     try:
