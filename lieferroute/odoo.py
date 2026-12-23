@@ -244,15 +244,27 @@ class Odoo:
         if "x_studio_vorlage" in af:
             dom.append(["x_studio_vorlage", "!=", True])
         hc = self.hat_liefermethoden()
-        if hc and methoden is not None:
-            dom.append(["carrier_id", "in", list(methoden) + ([False] if ohne_methode else [])])
+        # Route NICHT mehr per Odoo-Filter am Auftrag: Seit 12/2026 schreibt Odoo die Liefermethode nicht mehr
+        # automatisch in den Auftrag (Code-Abbau). Die Route wird unten bestimmt: Auftrag (bewusste Ausnahme)
+        # → Lieferadresse → Firmenkontakt.
         sos = self.call("sale.order", "search_read", domain=dom, order="id",
                         fields=["name", "partner_id", "partner_shipping_id", "amount_total", "currency_id", "picking_ids", "invoice_ids"]
                         + (["carrier_id"] if hc else []) + sorted(af - {"x_liefertag", "x_studio_vorlage"}))
         sos = [so for so in sos if so.get("x_kundengruppe") != "5_eigen"]          # Eigenbedarf wird nicht ausgeliefert
         pids = sorted({so["partner_shipping_id"][0] for so in sos if so.get("partner_shipping_id")})
-        partners = {p["id"]: p for p in (self.call("res.partner", "read", ids=pids,
-                    fields=["name", "street", "zip", "city", "email", "commercial_partner_id"] + self.telfelder()) if pids else [])}
+        pfelder = ["name", "street", "zip", "city", "email", "commercial_partner_id"] + self.telfelder() + (["property_delivery_carrier_id"] if hc else [])
+        partners = {p["id"]: p for p in (self.call("res.partner", "read", ids=pids, fields=pfelder) if pids else [])}
+        if hc:
+            routen = {i: p.get("property_delivery_carrier_id") for i, p in partners.items()}
+            fids = sorted({(p.get("commercial_partner_id") or [None])[0] for p in partners.values()} - set(partners) - {None})
+            for f in (self.call("res.partner", "read", ids=fids, fields=["property_delivery_carrier_id"]) if fids else []):
+                routen[f["id"]] = f.get("property_delivery_carrier_id")
+            for so in sos:
+                pa = partners.get((so.get("partner_shipping_id") or [0])[0], {})
+                so["carrier_id"] = (so.get("carrier_id") or routen.get(pa.get("id"))
+                                    or routen.get((pa.get("commercial_partner_id") or [None])[0]) or False)
+            if methoden is not None:
+                sos = [so for so in sos if (so["carrier_id"][0] in methoden if so["carrier_id"] else ohne_methode)]
         telp = self._tel_rueckgriff(partners, [(p.get("commercial_partner_id") or [None])[0] for p in partners.values()]
                                     + [(so.get("partner_id") or [None])[0] for so in sos])
         kids = sorted({i for so in sos for i in (so.get("picking_ids") or [])})
