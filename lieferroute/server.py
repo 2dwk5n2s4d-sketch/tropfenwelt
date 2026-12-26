@@ -8,6 +8,7 @@ Nur Python-Standardbibliothek.
 import json, os, re, sys, threading, time, urllib.parse, urllib.request, urllib.error, hmac, hashlib, secrets, html
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from odoo import Odoo, OdooError
+from helfer import Helfer
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 
 DATA_DIR = os.environ.get("DATA_DIR", "/data")
@@ -186,6 +187,34 @@ def odoo_client():
         base = os.environ.get("ODOO_URL_OVERRIDE") or c["url"]
         _odoo["client"], _odoo["cfg"] = Odoo(base, c["db"], c["key"], c["login"]), sig
     return _odoo["client"], c
+
+
+helfer = Helfer(lambda: odoo_client(), threading.Lock())
+
+
+def pickerl_lieferscheine(tag):
+    """Auslieferungen eines Liefertages für die Pickerl-Seite."""
+    c = helfer.c
+    sos = c("sale.order", "search_read", domain=[["x_liefertag", "=", tag], ["state", "=", "sale"]], fields=["name", "picking_ids", "partner_shipping_id"])
+    pids = [i for so in sos for i in so["picking_ids"]]
+    if not pids:
+        return []
+    pf = helfer.felder("stock.picking")
+    ps = c("stock.picking", "read", ids=pids, fields=["name", "partner_id", "state", "picking_type_code", "move_ids", "x_pickerl_log", "origin"]
+           + (["x_waagengruppe"] if "x_waagengruppe" in pf else []))
+    ps = [p for p in ps if p["picking_type_code"] == "outgoing" and p["state"] != "cancel"]
+    mids = [i for p in ps for i in p["move_ids"]]
+    ms = {m["id"]: m for m in (c("stock.move", "read", ids=mids, fields=["product_id", "product_uom_qty", "quantity", "x_gescannt_kg", "x_gescannt_stk", "x_in_kiste", "state"]) if mids else [])}
+    out = []
+    for p in ps:
+        out.append({"id": p["id"], "name": p["name"], "kunde": (p.get("partner_id") or [0, ""])[1], "state": p["state"],
+                    "auftrag": p.get("origin") or "", "gruppe": p.get("x_waagengruppe") or "",
+                    "log": [z for z in (p.get("x_pickerl_log") or "").split("\n") if z.strip()],
+                    "zeilen": [{"produkt": (m.get("product_id") or [0, ""])[1], "soll": m["product_uom_qty"], "kg": m.get("x_gescannt_kg") or 0,
+                                "stk": m.get("x_gescannt_stk") or 0, "kiste": m.get("x_in_kiste"), "fertig": m["state"] == "done"}
+                               for m in (ms.get(i) for i in p["move_ids"]) if m and m["state"] != "cancel"]})
+    out.sort(key=lambda x: x["kunde"])
+    return out
 
 
 def tomtom_key():
@@ -405,6 +434,18 @@ class Handler(BaseHTTPRequestHandler):
             key = (self.user or "standard") + ("|" + qs["doc"][0][:32] if qs.get("doc") else "")
             with lock:
                 self._json({"data": state.setdefault("fahrten", {}).get(key)})
+        elif path in ("/pickerl", "/pickerl.html"):
+            self._file("pickerl.html", "text/html; charset=utf-8")
+        elif path == "/api/helfer":
+            self._json(helfer.status())
+        elif path == "/api/pickerl/lieferscheine":
+            tag = (qs.get("tag") or [""])[0][:10]
+            if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", tag):
+                return self._json({"error": "Tag fehlt"}, 400)
+            try:
+                self._json({"lieferscheine": pickerl_lieferscheine(tag), "modus": helfer.modus})
+            except OdooError as e:
+                self._json({"error": "odoo", "message": e.msg}, 502)
         elif path == "/api/odoo/status":
             client, c = odoo_client()
             if not c["url"] or not c["key"]:
@@ -690,6 +731,35 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"error": "ungültige Daten"}, 400)
             neu, letzter = kurve_speichern(fz, pts)
             return self._json({"ok": True, "neu": neu, "letzter": letzter, "kuehlbox": temp_for(fz)})
+        if path in ("/api/pickerl/scan", "/api/pickerl/entfernen"):
+            try:
+                b = self._body()
+                pid = int(b.get("picking_id"))
+            except Exception:
+                return self._json({"error": "ungültige Daten"}, 400)
+            try:
+                if path == "/api/pickerl/scan":
+                    roh = str(b.get("code") or "")[:40]
+                    if helfer.modus == "aktiv":
+                        zeile = helfer.pickerl_scan(pid, roh)
+                    else:      # alter Odoo-Code ist noch aktiv: Odoo bucht selbst
+                        helfer.pickerl_lesen(roh)
+                        helfer.c("stock.picking", "write", ids=[pid], vals={"x_pickerl_scan": roh})
+                        zeile = "an Odoo übergeben"
+                    return self._json({"ok": True, "zeile": zeile})
+                zeile = str(b.get("zeile") or "")
+                p = helfer.c("stock.picking", "read", ids=[pid], fields=["x_pickerl_log"])[0]
+                rest = (p.get("x_pickerl_log") or "").split("\n")
+                if zeile in rest:
+                    rest.remove(zeile)
+                log = "\n".join(rest)
+                helfer.c("stock.picking", "write", ids=[pid], vals={"x_pickerl_log": log})
+                helfer.pickerl_summen(pid, log)
+                return self._json({"ok": True})
+            except ValueError as e:
+                return self._json({"ok": False, "error": str(e)}, 400)
+            except OdooError as e:
+                return self._json({"ok": False, "error": e.msg}, 502)
         if path in ("/api/odoo/liefern", "/api/odoo/rechnung", "/api/sumup/start", "/api/odoo/menge", "/api/odoo/bestellung", "/api/odoo/notiz"):
             return self._odoo_post(path)
         if path != "/api/route":
@@ -967,6 +1037,7 @@ def main():
     threading.Thread(target=pub.serve_forever, daemon=True).start()
     print(f"Web-App (mit Login) auf Port {PUBLIC_PORT} – {len(users())} Benutzer angelegt")
     threading.Thread(target=govee_loop, daemon=True).start()
+    helfer.start()
     ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()
 
 
