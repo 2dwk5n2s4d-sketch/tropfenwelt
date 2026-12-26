@@ -10,6 +10,7 @@ Modus:
   aktiv  – Der alte Code ist entfernt. Der Helfer schreibt.
 """
 import datetime, html, threading, time, traceback
+from decimal import Decimal, ROUND_HALF_UP
 from collections import deque
 
 GASTRO, HANDEL, PARTNER, PRIVAT, EIGEN = 1, 4, 5, 2, 6          # Kontakt-Schlagwörter
@@ -26,6 +27,11 @@ LINE_CALC = ["x_verpackung", "x_pack_anzahl", "x_packbereich", "x_pk_eis", "x_pk
              "x_studio_betrag_nach_gewicht", "x_waagengruppe"]
 ORDER_CALC = ["x_liefer_adresse", "x_oeffnung", "x_schlachtwoche_id", "x_studio_summe_nach_gewicht"]
 TERMIN_CALC = ["x_liefertag", "x_filets_bestellungen", "x_fische_bestellungen", "x_fische_gesamt", "x_fische_haeltern"]
+
+
+def _r2(x):
+    """Kaufmännisch auf Cent runden (wie Odoo)."""
+    return float(Decimal(repr(float(x or 0))).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
 
 
 def _id(v):
@@ -229,7 +235,7 @@ class Helfer:
                 "x_pk_mit": n if v in ('1_mit', '6_glas') else 0.0, "x_pk_ohne": n if v in ('2_ohne', '7_zehn') else 0.0,
                 "x_pk_vier": n if v == '3_vier' else 0.0,
                 "x_studio_haelter_filets": hf, "x_studio_haelter_fische": hf / 2.0,
-                "x_studio_betrag_nach_gewicht": round((l.get("qty_delivered") or 0.0) * (l.get("price_unit") or 0.0), 2),
+                "x_studio_betrag_nach_gewicht": _r2((l.get("qty_delivered") or 0.0) * (l.get("price_unit") or 0.0)),
                 "x_waagengruppe": etikett or ''}
 
     # ---------- Aufträge ----------
@@ -253,7 +259,21 @@ class Helfer:
             except Exception as e:
                 self.notiz(f"Fehler bei Auftrag {o['id']}: {e}")
 
+    @staticmethod
+    def aktuell(o):
+        """Nur aktuelle Aufträge bearbeiten – alte, gelieferte Aufträge bleiben unangetastet."""
+        heute = datetime.date.today()
+        lt = _d(o.get("x_liefertag"))
+        cd = _d(o.get("create_date"))
+        if lt and lt >= heute - datetime.timedelta(days=14):
+            return True
+        if cd and cd >= heute - datetime.timedelta(days=14):
+            return True
+        return o.get("state") in ("draft", "sent") and bool(cd) and cd >= heute - datetime.timedelta(days=60)
+
     def _auftrag(self, o, lines, prod, kont, sof, solf, neu_seit, termine_fn):
+        if not self.aktuell(o):
+            return
         pa = kont.get(_id(o["partner_id"]), {})
         com = kont.get(_id(pa.get("commercial_partner_id")), pa)
         kat = set(pa.get("category_id") or []) | set(com.get("category_id") or [])
@@ -332,8 +352,8 @@ class Helfer:
                             break
                 vals["x_schlachtwoche_id"] = t
             if "x_studio_summe_nach_gewicht" in sof:
-                vals["x_studio_summe_nach_gewicht"] = round(sum((l.get("qty_delivered") or 0.0) * (l.get("price_unit") or 0.0)
-                                                               for l in ols if not l.get("display_type")), 2)
+                vals["x_studio_summe_nach_gewicht"] = _r2(sum(_r2((l.get("qty_delivered") or 0.0) * (l.get("price_unit") or 0.0))
+                                                             for l in ols if not l.get("display_type")))
             vals = {k: v for k, v in vals.items() if k in sof}
             self.schreib("sale.order", o["id"], vals, o)
         # Felder an den Zeilen (Packliste, Hälterung, Betrag nach Gewicht, Waagengruppe)
