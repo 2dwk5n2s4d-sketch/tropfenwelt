@@ -279,7 +279,7 @@ class Odoo:
             ps = [picks[i] for i in (so.get("picking_ids") or []) if i in picks and picks[i].get("picking_type_code") == "outgoing" and picks[i].get("state") != "cancel"]
             pk = ps[-1] if ps else None
             rg = [invs[i] for i in (so.get("invoice_ids") or []) if i in invs and invs[i].get("move_type") == "out_invoice" and invs[i].get("state") == "posted"]
-            adr = (so.get("x_liefer_adresse") or "").strip() or ", ".join(x for x in [pa.get("street") or "", " ".join(x for x in [pa.get("zip") or "", pa.get("city") or ""] if x)] if x)
+            adr = ", ".join(x for x in [pa.get("street") or "", " ".join(x for x in [pa.get("zip") or "", pa.get("city") or ""] if x)] if x) or (so.get("x_liefer_adresse") or "").strip()
             out.append({
                 "picking_id": pk["id"] if pk else None, "picking": pk["name"] if pk else "", "datum": tag,
                 "ls_fertig": bool(pk and pk.get("state") == "done"),

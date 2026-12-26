@@ -80,8 +80,11 @@ class Helfer:
         self.log.appendleft(time.strftime("%d.%m. %H:%M:%S ") + text)
 
     def felder(self, model):
+        """Felder, die der Helfer kennen darf – verknüpfte Felder (related) zählen nicht dazu,
+        weil ein Schreiben darauf den verknüpften Datensatz (z. B. den Kontakt) ändern würde."""
         if model not in self._felder:
-            self._felder[model] = set(self.c(model, "fields_get", attributes=["type"]) or {})
+            fg = self.c(model, "fields_get", attributes=["type", "related"]) or {}
+            self._felder[model] = {n for n, f in fg.items() if not (f or {}).get("related")}
         return self._felder[model]
 
     def pruefe_modus(self):
@@ -98,6 +101,8 @@ class Helfer:
 
     def schreib(self, model, rid, vals, alt=None):
         """Schreibt nur geänderte Werte. Im Probelauf werden Abweichungen nur gemerkt."""
+        erlaubt = self.felder(model)
+        vals = {k: v for k, v in vals.items() if k in erlaubt}
         if alt is not None:
             vals = {k: v for k, v in vals.items() if not _gleich(alt.get(k), v)}
         if not vals:
@@ -369,7 +374,7 @@ class Helfer:
         for t in ts:
             d = _d(t.get("x_datum"))
             vals = {}
-            if "x_liefertag" in tf:
+            if "x_liefertag" in tf and not t.get("x_liefertag"):      # nur Vorschlag, wenn leer – sonst gilt die Eingabe
                 if t.get("x_liefertag_manuell"):
                     vals["x_liefertag"] = t["x_liefertag_manuell"]
                 elif d:
