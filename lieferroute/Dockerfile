@@ -5,7 +5,7 @@ FROM ${BUILD_FROM}
 RUN apk add --no-cache python3 tzdata
 
 WORKDIR /app
-COPY server.py odoo.py /app/
+COPY server.py odoo.py helfer.py /app/
 COPY www /app/www
 
 CMD ["python3", "-u", "/app/server.py"]
