@@ -229,7 +229,7 @@ class Helfer:
                 "x_pk_mit": n if v in ('1_mit', '6_glas') else 0.0, "x_pk_ohne": n if v in ('2_ohne', '7_zehn') else 0.0,
                 "x_pk_vier": n if v == '3_vier' else 0.0,
                 "x_studio_haelter_filets": hf, "x_studio_haelter_fische": hf / 2.0,
-                "x_studio_betrag_nach_gewicht": (l.get("qty_delivered") or 0.0) * (l.get("price_unit") or 0.0),
+                "x_studio_betrag_nach_gewicht": round((l.get("qty_delivered") or 0.0) * (l.get("price_unit") or 0.0), 2),
                 "x_waagengruppe": etikett or ''}
 
     # ---------- Aufträge ----------
@@ -332,8 +332,8 @@ class Helfer:
                             break
                 vals["x_schlachtwoche_id"] = t
             if "x_studio_summe_nach_gewicht" in sof:
-                vals["x_studio_summe_nach_gewicht"] = sum((l.get("qty_delivered") or 0.0) * (l.get("price_unit") or 0.0)
-                                                         for l in ols if not l.get("display_type"))
+                vals["x_studio_summe_nach_gewicht"] = round(sum((l.get("qty_delivered") or 0.0) * (l.get("price_unit") or 0.0)
+                                                               for l in ols if not l.get("display_type")), 2)
             vals = {k: v for k, v in vals.items() if k in sof}
             self.schreib("sale.order", o["id"], vals, o)
         # Felder an den Zeilen (Packliste, Hälterung, Betrag nach Gewicht, Waagengruppe)
@@ -358,7 +358,8 @@ class Helfer:
                     vals["x_liefertag"] = False
             if d:
                 n = "Schlachtung " + d.strftime("%d.%m.%Y") + (" (Zusatz)" if t.get("x_zusatztermin") else "")
-                vals["x_name"] = n
+                if not (t.get("x_name") or "").startswith(n):      # bestehenden Namen (z. B. mit Zusatz) behalten
+                    vals["x_name"] = n
             if self.schreib("x_schlachttermin", t["id"], vals, t):
                 t.update(vals)
             elif self.modus != "aktiv":
@@ -574,9 +575,11 @@ class Helfer:
             so = self.c("sale.order", "read", ids=[_id(p["sale_id"])], fields=["x_kiste_fertig"])[0]
             self.schreib("sale.order", so["id"], {"x_kiste_fertig": fertig}, so)
 
-    def glaeser(self):
-        """Glas-Zeilen auf Lieferscheinen als kommissioniert vormerken."""
-        ms = self.c("stock.move", "search_read", domain=[["picking_type_id.code", "=", "outgoing"],
+    def glaeser(self, move_ids):
+        """Glas-Zeilen auf Lieferscheinen als kommissioniert vormerken (nur neue/geänderte Zeilen, wie früher)."""
+        if not move_ids:
+            return
+        ms = self.c("stock.move", "search_read", domain=[["id", "in", list(move_ids)], ["picking_type_id.code", "=", "outgoing"],
                     ["product_id.product_tmpl_id.x_studio_arbeitsschritt", "=", "4 - Glas etikettieren"], ["picked", "=", False],
                     ["state", "in", ["confirmed", "waiting", "partially_available", "assigned"]]],
                     fields=["product_uom_qty", "quantity", "picked"])
@@ -638,8 +641,10 @@ class Helfer:
         ts = self.termine()
         if voll:
             von = (heute - datetime.timedelta(days=14)).isoformat()
+            neu60 = (heute - datetime.timedelta(days=60)).isoformat()
             ids = [o["id"] for o in self.c("sale.order", "search_read",
-                                           domain=["|", ["state", "in", ["draft", "sent"]], ["x_liefertag", ">=", von]], fields=["id"])]
+                                           domain=["|", ["x_liefertag", ">=", von], "&", ["state", "in", ["draft", "sent"]],
+                                                   ["create_date", ">=", neu60]], fields=["id"])]
             self.auftraege(ids, neu_seit, ts)
         ch = self.geaendert("sale.order")
         chl = self.geaendert("sale.order.line", fields=("order_id",))
@@ -653,7 +658,7 @@ class Helfer:
         self.lieferscheine([p["id"] for p in pk])
         mv = self.geaendert("stock.move", domain=[["picking_type_id.code", "=", "outgoing"]], fields=("id",))
         self.kiste([m["id"] for m in mv])
-        self.glaeser()
+        self.glaeser([m["id"] for m in mv])
         self.sperren()
         jetzt = datetime.datetime.now()
         erinnern = jetzt.hour >= 6 and self.letzte_erinnerung != heute.isoformat()
