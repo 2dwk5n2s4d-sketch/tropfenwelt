@@ -9,7 +9,7 @@ Modus:
            schreibt aber nichts (Kontrolle, ob er gleich rechnet).
   aktiv  – Der alte Code ist entfernt. Der Helfer schreibt.
 """
-import datetime, html, threading, time, traceback
+import datetime, html, os, threading, time, traceback
 from decimal import Decimal, ROUND_HALF_UP
 from collections import deque
 
@@ -61,7 +61,13 @@ class Helfer:
         self.modus = "start"
         self.wm = {}
         self.letzter_voll = 0
-        self.letzte_erinnerung = ""
+        self._erinnerung_datei = os.path.join(os.environ.get("DATA_DIR", "/data"), "helfer_erinnerung.txt")
+        try:
+            with open(self._erinnerung_datei) as f:
+                self.letzte_erinnerung = f.read().strip()
+        except OSError:      # erster Start: heute nicht (noch einmal) verschicken
+            self.letzte_erinnerung = datetime.date.today().isoformat()
+            self._erinnerung_merken()
         self.log = deque(maxlen=200)
         self.diffs = deque(maxlen=400)
         self.fehler = ""
@@ -69,6 +75,13 @@ class Helfer:
         self.zaehler = {"geschrieben": 0, "abweichungen": 0}
         self._felder = {}
         self._modus_ts = 0
+
+    def _erinnerung_merken(self):
+        try:
+            with open(self._erinnerung_datei, "w") as f:
+                f.write(self.letzte_erinnerung)
+        except OSError:
+            pass
 
     # ---------- Grundlagen ----------
     def c(self, model, method, **kw):
@@ -691,6 +704,7 @@ class Helfer:
             self.aufgaben(erinnern)
             if erinnern:
                 self.letzte_erinnerung = heute.isoformat()
+                self._erinnerung_merken()
         if voll:
             self.letzter_voll = time.time()
         self.letzter_lauf = time.strftime("%d.%m. %H:%M:%S")
