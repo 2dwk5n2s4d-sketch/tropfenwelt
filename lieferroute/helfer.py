@@ -32,7 +32,7 @@ VERWECHSLUNG = {'8': '3', '3': '8', '0': '8', '6': '8', '5': '6', '1': '7', '7':
 LINE_CALC = ["x_verpackung", "x_pack_anzahl", "x_packbereich", "x_pk_eis", "x_pk_fehlt", "x_pk_fuenf", "x_pk_glas",
              "x_pk_mit", "x_pk_ohne", "x_pk_vier", "x_studio_haelter_filets", "x_studio_haelter_fische",
              "x_studio_betrag_nach_gewicht", "x_waagengruppe"]
-ORDER_CALC = ["x_liefer_adresse", "x_oeffnung", "x_schlachtwoche_id", "x_studio_summe_nach_gewicht"]
+ORDER_CALC = ["x_liefer_adresse", "x_oeffnung", "x_schlachtwoche_id", "x_studio_summe_nach_gewicht", "x_route_pack"]
 TERMIN_CALC = ["x_liefertag", "x_filets_bestellungen", "x_fische_bestellungen", "x_fische_gesamt", "x_fische_haeltern"]
 
 
@@ -369,6 +369,10 @@ class Helfer:
             if "x_liefer_adresse" in sof:
                 ort = " ".join(t for t in [sh.get("zip"), sh.get("city")] if t)
                 vals["x_liefer_adresse"] = ", ".join(t for t in [sh.get("street"), ort] if t)
+            if "x_route_pack" in sof:      # Gruppe in der Kommissionierung: Versand und Ab Hof nach Auftrag, sonst Route vom Kontakt
+                art = _id(o.get("carrier_id"))
+                vals["x_route_pack"] = (SHOP_VERSAND if art == SHOP_VERSAND else AB_HOF if art in (AB_HOF, SHOP_AB_HOF)
+                                        else _id(sh.get("property_delivery_carrier_id")))
             if "x_oeffnung" in sof:
                 v = o.get("x_oeffnung_einmalig") or ""
                 if not v and lt and sh:
