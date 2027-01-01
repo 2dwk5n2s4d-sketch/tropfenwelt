@@ -163,7 +163,7 @@ class Helfer:
         pids = sorted({p for p in pids if p})
         if not pids:
             return {}
-        pp = self.c("product.product", "read", ids=pids, fields=["product_tmpl_id", "uom_id", "barcode"])
+        pp = self.c("product.product", "read", ids=pids, fields=["product_tmpl_id", "uom_id", "barcode", "type"])
         tids = sorted({_id(p["product_tmpl_id"]) for p in pp})
         tf = ["name", "x_studio_stuckgewicht_kg", "list_price"] + [f for f in ("x_studio_arbeitsschritt", "x_waage_artikelnr")
                                                                    if f in self.felder("product.template")]
@@ -175,7 +175,8 @@ class Helfer:
             t = tm.get(_id(p["product_tmpl_id"]), {})
             out[p["id"]] = {"tmpl": t.get("id"), "name": t.get("name") or "", "gewicht": t.get("x_studio_stuckgewicht_kg") or 0.0,
                             "uom": _id(p["uom_id"]), "uom_name": (um.get(_id(p["uom_id"])) or "").lower(),
-                            "schritt": t.get("x_studio_arbeitsschritt") or "", "preis": t.get("list_price") or 0.0}
+                            "schritt": t.get("x_studio_arbeitsschritt") or "", "preis": t.get("list_price") or 0.0,
+                            "typ": p.get("type") or ""}
         return out
 
     def kontakte(self, pids):
@@ -207,7 +208,7 @@ class Helfer:
         p = l.get("product_id") and prod.get(_id(l["product_id"]))
         v = False
         leer = not l.get("x_studio_stuck") and not l.get("product_uom_qty")      # auf 0 gesetzt: nichts zu packen
-        if p and not l.get("display_type") and not leer:
+        if p and not l.get("display_type") and not leer and p.get("typ") != "service":      # Versand, Abholung, Gutschein: nichts zu packen
             art = l.get("x_studio_packungsart")
             if not p["gewicht"]:
                 v = '6_glas'
