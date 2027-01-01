@@ -19,6 +19,13 @@ PL_HANDEL, PL_HANDEL20 = 3, 6                                   # Preislisten Ha
 HAELTER_PRODUKTE = (15, 121)                                    # Welsseite Natur (+ Variante)
 AB_HOF = 26
 POLL_S, VOLL_S = 20, 600
+# Online-Shop: Stückprodukt im Shop → kg-Produkt für Büro, Hälterung und Rechnung
+SHOP_KG = {110: 15, 111: 1, 112: 89, 113: 109}                  # roh, geräuchert, gebeizt, geräuchert mit Pfeffer
+SHOP_GLAS = (102, 117)                                          # Bolognese, Räucheraufstrich: nur Stückzahl übernehmen
+SHOP_VERSAND, SHOP_AB_HOF = 27, 38                              # alle anderen Shop-Lieferarten sind Abholung im Laden
+SHOP_LADEN_REF = "Abholung für"                                 # setzt Odoo, sobald der Laden als Kunde eingetragen ist
+SHOP_WARTEN_MIN = 10                                            # Kunde soll seine Bestellseite noch unverändert sehen
+ETIKETT_PRIVAT = "2 - Ab-Hof-Preis brutto"
 TAGE = ["montag", "dienstag", "mittwoch", "donnerstag", "freitag", "samstag", "sonntag"]
 VERWECHSLUNG = {'8': '3', '3': '8', '0': '8', '6': '8', '5': '6', '1': '7', '7': '1'}
 
@@ -75,6 +82,8 @@ class Helfer:
         self.zaehler = {"geschrieben": 0, "abweichungen": 0}
         self._felder = {}
         self._modus_ts = 0
+        self._staffel_hinweis = set()
+        self._shop_gemeldet = set()
 
     def _erinnerung_merken(self):
         try:
@@ -197,7 +206,8 @@ class Helfer:
     def zeile_rechnen(self, l, prod, gruppe, etikett):
         p = l.get("product_id") and prod.get(_id(l["product_id"]))
         v = False
-        if p and not l.get("display_type"):
+        leer = not l.get("x_studio_stuck") and not l.get("product_uom_qty")      # auf 0 gesetzt: nichts zu packen
+        if p and not l.get("display_type") and not leer:
             art = l.get("x_studio_packungsart")
             if not p["gewicht"]:
                 v = '6_glas'
@@ -262,7 +272,7 @@ class Helfer:
             return
         sof, solf = self.felder("sale.order"), self.felder("sale.order.line")
         of = ["state", "partner_id", "partner_shipping_id", "pricelist_id", "fiscal_position_id", "carrier_id", "order_line",
-              "commitment_date", "create_uid", "create_date"] + \
+              "commitment_date", "create_uid", "create_date", "website_id"] + \
              [f for f in ["x_liefertag", "x_studio_vorlage", "x_oeffnung_einmalig"] + ORDER_CALC if f in sof]
         orders = self.c("sale.order", "read", ids=list(ids), fields=of)
         lids = [i for o in orders for i in o["order_line"]]
@@ -325,12 +335,16 @@ class Helfer:
             stueck = sum(l.get("x_studio_stuck") or 0 for l in ols if l.get("product_id") and prod.get(_id(l["product_id"]), {}).get("gewicht"))
             ziel = PL_HANDEL20 if stueck >= 20 else PL_HANDEL
             if _id(o["pricelist_id"]) != ziel:
-                if self.schreib("sale.order", o["id"], {"pricelist_id": ziel}, o):
+                name = "Handel ab 20 Stück" if ziel == PL_HANDEL20 else "Handel"
+                if o["state"] == "sale":      # Odoo sperrt die Preisliste nach dem Bestätigen
+                    self.staffel_hinweis(o["id"], name)
+                else:
                     try:
-                        self.c("sale.order", "action_update_prices", ids=[o["id"]])
-                    except Exception as e:
-                        self.notiz(f"Preise aktualisieren {o['id']}: {e}")
-                    self.notiz(f"Staffel: Auftrag {o['id']} → Preisliste {'Handel ab 20 Stück' if ziel == PL_HANDEL20 else 'Handel'}")
+                        if self.schreib("sale.order", o["id"], {"pricelist_id": ziel}, o):
+                            self.c("sale.order", "action_update_prices", ids=[o["id"]])
+                            self.notiz(f"Staffel: Auftrag {o['id']} → Preisliste {name}")
+                    except Exception as e:      # Rest des Auftrags trotzdem ausfüllen
+                        self.notiz(f"Staffel bei Auftrag {o['id']} nicht möglich: {e}")
         lt = _d(o.get("x_liefertag"))
         neu = bool(neu_seit and (o.get("create_date") or "") >= neu_seit)
         # 5) Ab Hof: Abholung einen Tag nach Liefertag (nur bei neuen Aufträgen)
@@ -344,7 +358,7 @@ class Helfer:
             if (o.get("commitment_date") or "")[:19] != cd:
                 self.schreib("sale.order", o["id"], {"commitment_date": cd})
         # 7) Liefertermin als persönlicher Vorschlag (neue Aufträge)
-        if neu and lt and _id(o.get("create_uid")):
+        if neu and lt and _id(o.get("create_uid")) and not o.get("website_id"):
             self.aktion(f"Liefertermin-Vorschlag {lt} für Benutzer {_id(o['create_uid'])}",
                         lambda: self.c("ir.default", "set", model_name="sale.order", field_name="x_liefertag",
                                        value=str(lt), user_id=_id(o["create_uid"])))
@@ -361,14 +375,7 @@ class Helfer:
                     v = sh.get("x_studio_offnungszeit_" + TAGE[lt.weekday()]) or ""
                 vals["x_oeffnung"] = v
             if "x_schlachtwoche_id" in sof:
-                t = False
-                if lt:
-                    for tt in sorted(termine_fn(), key=lambda x: x.get("x_liefertag") or "", reverse=True):
-                        tl = _d(tt.get("x_liefertag"))
-                        if tl and lt - datetime.timedelta(days=3) <= tl <= lt:
-                            t = tt["id"]
-                            break
-                vals["x_schlachtwoche_id"] = t
+                vals["x_schlachtwoche_id"] = (self.termin_zu(lt, termine_fn()) or {}).get("id", False)
             if "x_studio_summe_nach_gewicht" in sof:
                 vals["x_studio_summe_nach_gewicht"] = _r2(sum(_r2((l.get("qty_delivered") or 0.0) * (l.get("price_unit") or 0.0))
                                                              for l in ols if not l.get("display_type")))
@@ -378,6 +385,30 @@ class Helfer:
         for l in ols:
             vals = {k: v for k, v in self.zeile_rechnen(l, prod, gruppe, etikett).items() if k in solf}
             self.schreib("sale.order.line", l["id"], vals, l)
+
+    @staticmethod
+    def termin_zu(lt, ts):
+        """Schlachttermin zu einem Liefertag: Lieferung am selben Tag oder bis zu 3 Tage davor (Ab Hof holt später ab)."""
+        for t in sorted(ts, key=lambda x: x.get("x_liefertag") or "", reverse=True):
+            tl = _d(t.get("x_liefertag"))
+            if lt and tl and lt - datetime.timedelta(days=3) <= tl <= lt:
+                return t
+        return None
+
+    def staffel_hinweis(self, oid, name):
+        """Interne Notiz am Auftrag, nur einmal je Auftrag und Preisliste (auch nach einem Neustart)."""
+        if (oid, name) in self._staffel_hinweis:
+            return
+        try:
+            text = f"Preisliste passt nicht zur Stückzahl: Es gilt „{name}“."
+            if self.modus == "aktiv" and not self.c("mail.message", "search_count", domain=[
+                    ["model", "=", "sale.order"], ["res_id", "=", oid], ["body", "ilike", f"Es gilt „{name}“"]]):
+                self.c("sale.order", "message_post", ids=[oid], message_type="comment", subtype_xmlid="mail.mt_note",
+                       body=text + " Der Auftrag ist schon bestätigt, Odoo erlaubt keine automatische Umstellung. Bitte Preise prüfen.")
+                self.notiz(f"Auftrag {oid}: {text} Schon bestätigt, bitte Preise prüfen")
+            self._staffel_hinweis.add((oid, name))
+        except Exception as e:
+            self.notiz(f"Hinweis bei Auftrag {oid} nicht möglich: {e}")
 
     # ---------- Schlachttermine, Vorlagen ----------
     def schlachttermine(self, vorlagen=False):
@@ -403,10 +434,13 @@ class Helfer:
             elif self.modus != "aktiv":
                 t.update(vals)
         # Hälterung je Termin
-        tage = sorted({t["x_liefertag"] for t in ts if t.get("x_liefertag")})
+        heute = datetime.date.today()      # vergangene Termine bleiben, wie sie sind
+        tage = sorted({t["x_liefertag"][:10] for t in ts if t.get("x_liefertag") and _d(t["x_liefertag"]) >= heute})
         if tage:
+            bis = (_d(tage[-1]) + datetime.timedelta(days=3)).isoformat()
             sof = self.felder("sale.order")
-            dom = [["order_id.state", "in", ["draft", "sent", "sale"]], ["order_id.x_liefertag", "in", tage],
+            dom = [["order_id.state", "in", ["draft", "sent", "sale"]], ["order_id.x_liefertag", ">=", tage[0]],
+                   ["order_id.x_liefertag", "<=", bis],
                    ["product_id", "in", list(HAELTER_PRODUKTE)]]
             if "x_studio_vorlage" in sof:
                 dom.append(["order_id.x_studio_vorlage", "=", False])
@@ -419,10 +453,12 @@ class Helfer:
                 if l.get("display_type"):
                     continue
                 v = float(l["x_studio_stuck"]) if l.get("x_studio_stuck") else (l.get("product_uom_qty") or 0.0) * 4.0
-                k = ot.get(_id(l["order_id"]))
+                k = (self.termin_zu(_d(ot.get(_id(l["order_id"]))), ts) or {}).get("id")
                 summe[k] = summe.get(k, 0.0) + v
             for t in ts:
-                fb = summe.get(t.get("x_liefertag"), 0.0) if t.get("x_liefertag") else 0.0
+                if (t.get("x_liefertag") or "")[:10] not in tage:
+                    continue
+                fb = summe.get(t["id"], 0.0)
                 rv, bv = t.get("x_vorrat_raeuchern") or 0, t.get("x_vorrat_beizen") or 0
                 vals = {"x_filets_bestellungen": fb, "x_fische_bestellungen": fb / 2.0,
                         "x_fische_gesamt": (fb + rv + bv) / 2.0,
@@ -454,6 +490,99 @@ class Helfer:
                                                         "x_schlachttermin_id": t["id"], "x_liefertag": t.get("x_liefertag")}))
             if "x_kopien_erstellt" in self.felder("x_schlachttermin") and not t.get("x_kopien_erstellt"):
                 self.schreib("x_schlachttermin", t["id"], {"x_kopien_erstellt": True})
+
+    # ---------- Online-Shop ----------
+    def shop(self):
+        """Shop-Bestellungen (Angebot gesendet) von Stück auf die kg-Produkte umstellen, damit das Büro nur noch bestätigt."""
+        alle = list(SHOP_KG) + list(SHOP_GLAS)
+        heute = datetime.date.today().isoformat()
+        os_ = self.c("sale.order", "search_read",
+                     domain=[["website_id", "!=", False], ["state", "in", ["sent", "sale"]], ["x_liefertag", ">=", heute],
+                             ["order_line.product_id", "in", alle]],
+                     fields=["name", "state", "partner_id", "carrier_id", "client_order_ref", "order_line", "write_date"])
+        if not os_:
+            return
+        ls = self.c("sale.order.line", "search_read",
+                    domain=[["order_id", "in", [o["id"] for o in os_]], ["product_id", "in", alle]],
+                    fields=["order_id", "product_id", "product_uom_qty", "x_studio_stuck"])
+        offen = {}
+        for l in ls:
+            if (l.get("product_uom_qty") or 0) > 0 and (_id(l["product_id"]) in SHOP_KG or not l.get("x_studio_stuck")):
+                offen.setdefault(_id(l["order_id"]), []).append(l)
+        if not offen:
+            return
+        prod = self.produkte(list(SHOP_KG.values()))
+        for o in os_:
+            if o["id"] not in offen:
+                continue
+            try:
+                self._shop_auftrag(o, offen[o["id"]], prod)
+            except Exception as e:
+                self.notiz(f"Shop-Bestellung {o['name']} nicht umgerechnet: {e}")
+
+    def _shop_auftrag(self, o, zeilen, prod):
+        if o["state"] == "sale":      # schon bestätigt (z. B. ganz mit Geschenkkarte bezahlt): Produkt lässt sich nicht mehr tauschen
+            if any(_id(l["product_id"]) in SHOP_KG for l in zeilen):
+                self._shop_hinweis(o)
+            return
+        art = _id(o.get("carrier_id"))
+        laden = art not in (SHOP_VERSAND, SHOP_AB_HOF)
+        if laden:
+            if not (o.get("client_order_ref") or "").startswith(SHOP_LADEN_REF):
+                return      # Odoo trägt den Laden erst ein
+        else:
+            grenze = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(time.time() - SHOP_WARTEN_MIN * 60))
+            if o["write_date"] > grenze:
+                return
+        for l in zeilen:      # erst prüfen, dann schreiben – keine halb umgerechneten Aufträge
+            ziel = SHOP_KG.get(_id(l["product_id"]))
+            if ziel and not (prod.get(ziel) or {}).get("gewicht"):
+                raise ValueError(f"beim Produkt {ziel} fehlt das Stückgewicht")
+        if self.modus != "aktiv":
+            self.notiz(f"Probe: würde Shop-Bestellung {o['name']} in kg umrechnen")
+            return
+        if laden:      # Gläser auf den Handelspreis bringen; die kg-Produkte holen sich den Preis beim Tausch
+            self.c("sale.order", "action_update_prices", ids=[o["id"]])
+        else:
+            self._shop_kunde(_id(o["partner_id"]))
+        for l in sorted(zeilen, key=lambda x: _id(x["product_id"]) in SHOP_GLAS):
+            n = float(l["product_uom_qty"])
+            ziel = SHOP_KG.get(_id(l["product_id"]))
+            if ziel:
+                self.c("sale.order.line", "write", ids=[l["id"]], vals={
+                    "product_id": ziel, "product_uom_id": prod[ziel]["uom"], "product_uom_qty": round(n * prod[ziel]["gewicht"], 3),
+                    "x_studio_stuck": n, "x_studio_packungsart": "einzeln"})
+            else:
+                self.c("sale.order.line", "write", ids=[l["id"]], vals={"x_studio_stuck": n})
+        self.zaehler["geschrieben"] += len(zeilen)
+        self.notiz(f"Shop-Bestellung {o['name']} in kg umgerechnet")
+        self.c("sale.order", "message_post", ids=[o["id"]], message_type="comment", subtype_xmlid="mail.mt_note",
+               body="Shop-Bestellung ist in kg umgerechnet und kann bestätigt werden.")
+
+    def _shop_kunde(self, pid):
+        """Neue Kunden aus dem Shop als Privat kennzeichnen (bestehende Kennzeichnungen bleiben)."""
+        pa = self.c("res.partner", "read", ids=[pid], fields=["category_id", "commercial_partner_id", "x_studio_waagenetikett"])[0]
+        com = _id(pa.get("commercial_partner_id"))
+        if com and com != pid:
+            pa = self.c("res.partner", "read", ids=[com], fields=["category_id", "x_studio_waagenetikett"])[0]
+        if set(pa.get("category_id") or []) & {GASTRO, HANDEL, PARTNER, PRIVAT, EIGEN}:
+            return
+        vals = {"category_id": [[4, PRIVAT, 0]]}
+        if not pa.get("x_studio_waagenetikett"):
+            vals["x_studio_waagenetikett"] = ETIKETT_PRIVAT
+        self.c("res.partner", "write", ids=[pa["id"]], vals=vals)
+        self.notiz(f"Shop-Kunde {pa['id']} als Privat gekennzeichnet")
+
+    def _shop_hinweis(self, o):
+        if o["id"] in self._shop_gemeldet:
+            return
+        text = "Shop-Bestellung ist schon bestätigt, aber noch in Stück"
+        if self.modus == "aktiv" and not self.c("mail.message", "search_count", domain=[
+                ["model", "=", "sale.order"], ["res_id", "=", o["id"]], ["body", "ilike", text]]):
+            self.c("sale.order", "message_post", ids=[o["id"]], message_type="comment", subtype_xmlid="mail.mt_note",
+                   body=text + ". Sie fehlt in der Hälterung. Bitte stornieren, auf Angebot setzen und senden, dann rechnet der Helfer um.")
+            self.notiz(f"{o['name']}: {text}")
+        self._shop_gemeldet.add(o["id"])
 
     # ---------- Sperren und Sammelbestätigung ----------
     def sperren(self):
@@ -677,6 +806,10 @@ class Helfer:
         neu_seit = self.wm.get("sale.order")
         heute = datetime.date.today()
         ts = self.termine()
+        try:      # eigener Schutz: ein Fehler im Shop darf die Wochenlisten nicht aufhalten
+            self.shop()
+        except Exception as e:
+            self.notiz(f"Online-Shop: {e}")
         if voll:
             von = (heute - datetime.timedelta(days=14)).isoformat()
             neu60 = (heute - datetime.timedelta(days=60)).isoformat()
